@@ -1,43 +1,34 @@
-# Astro Starter Kit: Minimal
+# flow
+
+Cloudflare + Astro + React Flow + XState 的可视化工作流编辑器。
+
+画布上的流程图会直接编译为 XState 状态机配置，可在浏览器体验版或 Cloudflare Durable Object 中运行。
+
+## 开发
 
 ```sh
-npm create astro@latest -- --template minimal
+pnpm install
+pnpm dev
 ```
 
-> 🧑‍🚀 **Seasoned astronaut?** Delete this file. Have fun!
+后台运行开发服务器：
 
-## 🚀 Project Structure
-
-Inside of your Astro project, you'll see the following folders and files:
-
-```text
-/
-├── public/
-├── src/
-│   └── pages/
-│       └── index.astro
-└── package.json
+```sh
+astro dev --background
+astro dev status
+astro dev logs
+astro dev stop
 ```
 
-Astro looks for `.astro` or `.md` files in the `src/pages/` directory. Each page is exposed as a route based on its file name.
+## 构建与部署
 
-There's nothing special about `src/components/`, but that's where we like to put any Astro/React/Vue/Svelte/Preact components.
+```sh
+pnpm build
+pnpm deploy
+```
 
-Any static assets, like images, can be placed in the `public/` directory.
+## 文档
 
-## 🧞 Commands
-
-All commands are run from the root of the project, from a terminal:
-
-| Command                   | Action                                           |
-| :------------------------ | :----------------------------------------------- |
-| `npm install`             | Installs dependencies                            |
-| `npm run dev`             | Starts local dev server at `localhost:4321`      |
-| `npm run build`           | Build your production site to `./dist/`          |
-| `npm run preview`         | Preview your build locally, before deploying     |
-| `npm run astro ...`       | Run CLI commands like `astro add`, `astro check` |
-| `npm run astro -- --help` | Get help using the Astro CLI                     |
-
-## 👀 Want to learn more?
-
-Feel free to check [our documentation](https://docs.astro.build) or jump into our [Discord server](https://astro.build/chat).
+- [SPEC.md](./SPEC.md)：领域模型、编辑器、编译器、动作、持久化与运行时规格
+- [Astro 文档](https://docs.astro.build)
+- [Cloudflare Workers 文档](https://developers.cloudflare.com/workers/)
