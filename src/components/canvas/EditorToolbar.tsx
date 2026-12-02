@@ -1,6 +1,8 @@
 import { useReactFlow } from '@xyflow/react';
 import {
+  Download,
   LayoutTemplate,
+  Play,
   Redo2,
   RotateCcw,
   Save,
@@ -34,7 +36,15 @@ function formatTime(timestamp?: number): string {
   });
 }
 
-export function EditorToolbar() {
+export function EditorToolbar({
+  runOpen,
+  onRun,
+  onExport,
+}: {
+  runOpen: boolean;
+  onRun: () => void;
+  onExport: () => void;
+}) {
   const actorRef = useEditorActorRef();
   const title = useEditorSelector((snapshot) => snapshot.context.doc.meta.title);
   const saveStatus = useEditorSelector(
@@ -142,6 +152,26 @@ export function EditorToolbar() {
 
       <button
         type="button"
+        className={cn(iconButtonClass, runOpen && 'bg-muted text-foreground')}
+        aria-label="运行流程"
+        title="运行流程 (Ctrl/Cmd+Enter)"
+        onClick={onRun}
+      >
+        <Play className="size-3.5" />
+      </button>
+
+      <button
+        type="button"
+        className={iconButtonClass}
+        aria-label="导出 XState 配置"
+        title="导出 XState 配置"
+        onClick={onExport}
+      >
+        <Download className="size-3.5" />
+      </button>
+
+      <button
+        type="button"
         className={iconButtonClass}
         aria-label="自动布局"
         title="使用 d3.hierarchy 自动布局"
@@ -177,7 +207,7 @@ export function EditorToolbar() {
         aria-label="重置流程"
         title="重置流程"
         onClick={() => {
-          if (window.confirm('重置为初始流程？当前画布内容会被替换。')) {
+          if (window.confirm('重置为功能演示流程？当前画布内容会被替换。')) {
             actorRef.send({ type: 'FLOW_RESET' });
           }
         }}

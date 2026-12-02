@@ -51,7 +51,7 @@
 - 完整兼容 BPMN 2.0 或 SCXML 全量语义。
 - 在浏览器或服务端执行任意用户 JavaScript。
 - 移动端完整编辑（移动端仅提供只读查看与审批）。
-- 并发网关 / 并行区域（`and` 的并行执行语义留到 v2，见 8.6）。
+- 真正的并发执行（分支同时运行）。v1 的 AND/OR join 采用确定性串行调度，详见 8.6。
 - 单点登录、组织/团队成员管理（由 `@ebichu-cc/auth` 的后续能力决定）。
 
 ### 2.5 术语表
@@ -141,7 +141,7 @@ flowchart TB
 3. **纯函数编译**：`compileFlow(doc)` 不访问网络、不读写存储，输出可序列化 config 与可执行 machine，便于测试与导出。
 4. **DO 是文档事实来源，D1 是可重建索引**：按 flow 分片的 DO 负责强一致读写与版本管理；D1 只保存列表、搜索所需的基础信息，允许最终一致。
 5. **适配器隔离**：持久化、鉴权、动作执行都通过接口注入，Demo 与 Cloud 共用上层代码。
-6. **表达式安全**：守卫与模板统一使用 JSONata，禁止 `eval` / `new Function`。
+6. **表达式安全**：守卫与模板统一使用内置的同步 JSONata 子集，禁止 `eval` / `new Function`。
 7. **运行实例固定版本**：一次 run 绑定 `flowId + flowVersion`，编辑中的新版本不会影响正在运行的实例。
 
 ### 3.5 Cloudflare 资源
@@ -629,6 +629,7 @@ flowchart TB
 - 受控模式：节点、连线、viewport 全部来自 editor store，确保撤销重做与持久化一致。
 - 连线默认 `smoothstep`，运行中激活的边使用动画样式。
 - 画布空白处双击打开节点面板；右键空白处打开「粘贴 / 自动布局 / 导入」。
+- 「重置流程」加载内置 DEMO（`createDemoDocument`）：覆盖 fork/AND join、XOR、OR join、NOT、子流程、Demo 动作、变量与条件表达式，可直接运行到成功。
 
 ### 6.2 节点 CRUD
 
@@ -757,6 +758,16 @@ const points = tree<LayoutNode>()
 - 画布节点在运行时显示状态环：`running`、`waiting`、`succeeded`、`failed`、`skipped`。
 - 运行中的边显示流动动画；走过的路径保留高亮，可一键清除。
 
+### 6.10 变量查看与表达式辅助
+
+- Inspector 没有选中元素时显示变量面板：最近一次运行的 `context.vars`、声明变量、节点输出，包含值、类型与可直接插入的引用。
+- 声明变量支持增删改：key、类型（`string/number/boolean/object/file/any`）、默认值、描述；通过 `VARIABLES_SET` 写入文档并参与持久化/撤销。
+- 运行时 vars 来自 editor context 的 `lastRun` 快照，不写入文档、不进入撤销栈、不参与持久化；重新运行时清空，重置流程时清空。
+- 运行面板提供「运行变量」覆盖区：启动前可改本次运行的初始值，`compileFlow` 的 `initialVars` 会覆盖声明变量的默认值。
+- 任务节点的 Inspector 提供「写入变量」：`instant` 节点可增删 `data.set` / `data.template` 步骤并配置 `assignTo`；`invoke` 节点可配置输出写入路径。
+- ExpressionEditor 的「变量」按钮打开同一变量面板浮层；点击条目会把 `vars.key` 或 `vars["node-id"]` 插入到光标处。
+- 带连字符的键统一使用括号字符串写法，避免 `-` 被解析成减号。
+
 ## 7. 连接与文档校验
 
 ### 7.1 校验分层
@@ -792,8 +803,8 @@ const points = tree<LayoutNode>()
 
 | 源节点 / 端口 | 最大出边 | 说明 |
 | --- | --- | --- |
-| `start.out` | 1 | 入口唯一 |
-| `task.out` | 1（M1/M2 暂定）；M3 起无限制，但多于 1 条时必须带 `condition`，且最多 1 条无条件兜底 | 编译为按优先级排序的 `always` |
+| `start.out` | 无限；除最多 1 条无条件兜底外，其余必须带 `condition` | 编译为按优先级排序的 `always` |
+| `task.out` | 无限；除最多 1 条无条件兜底外，其余必须带 `condition` | 编译为按优先级排序的 `always` |
 | `task.out:error` | 1 | 单一错误处理 |
 | `task.out:timeout` | 1 | 单一超时处理 |
 | `task.out:event:*` | 1 | 每个事件一个分支 |
@@ -806,10 +817,11 @@ const points = tree<LayoutNode>()
 | 目标节点 | 最大入边 | 说明 |
 | --- | --- | --- |
 | `start` | 0 | 入口 |
-| `logic-*` | 1 | 条件节点只有一个控制入口 |
+| `logic-and` / `logic-or` | 无限制 | 多入边作为 fork/join 的 join 点；无 operands 时只做汇合 |
+| `logic-not` / `logic-xor` | 1 | 单控制入口 |
 | `task` / `subflow` / `end` | 无限制 | 多条入边即状态机中的多条转移（merge） |
 
-> M1/M2 尚未提供连线条件编辑，普通输出端口暂时限制 1 条出边；M3 支持 `condition` 后再放开 `task.out`。
+> M3 起 `task.out` 已放开多条出边：连接时若已有无条件出边会提示先补条件，避免产生歧义分支。
 
 ### 7.5 逻辑节点规则
 
@@ -817,7 +829,7 @@ const points = tree<LayoutNode>()
 - `logic-not`：`gate.operands` 恰好 1 条。
 - `logic-xor`：至少 2 条带 `condition` 的分支，且必须有 `out:else`。
 - 同一 XOR 节点的分支 `condition` 不得完全相同；`priority` 必须唯一或可稳定排序。
-- `condition` 必须是合法 JSONata 且返回 boolean。
+- `condition` 必须是合法表达式（同步 JSONata 子集）且返回 boolean。
 - 逻辑节点不得有 `execution` 或 `actions`。
 
 ### 7.6 循环规则
@@ -888,8 +900,9 @@ export interface Diagnostic {
 | `E_SUBFLOW_END` | error | 子流程缺少 end |
 | `E_HANDLE_UNKNOWN` | error | 端口不存在 |
 | `E_PORT_TYPE` | error | 端口类型不兼容 |
-| `E_FANIN_LOGIC` | error | 逻辑节点入边过多 |
-| `E_FANOUT_AMBIGUOUS` | error | 多条无条件出边 |
+| `E_FANIN_LOGIC` | error | `logic-not` / `logic-xor` 入边过多 |
+| `E_FANOUT_AMBIGUOUS` | error | 多条无条件出边，但没有形成合法 fork/join |
+| `E_JOIN_UNSUPPORTED` | error | AND/OR 多入边没有对应的 fork 区域 |
 | `E_XOR_CONDITION_MISSING` | error | XOR 分支缺少条件 |
 | `E_XOR_ELSE_MISSING` | error | XOR 缺少 else |
 | `E_XOR_CONDITION_DUPLICATE` | error | XOR 条件重复 |
@@ -905,13 +918,15 @@ export interface Diagnostic {
 
 ### 8.1 定位
 
-本版本的逻辑节点是**单控制流上的条件组合器**，等价于 XState v6 的条件转移函数（guard 语义）：
+逻辑节点有两种工作方式：
 
-- 它们不是 BPMN 的并行/包容网关，不会同时激活多条上游分支，也不会做并发 join。
-- 它们在一个控制入口被触发后，读取 context 中的变量或上游产物，计算布尔结果，再从 `true` / `false`（或 XOR 分支）继续。
-- 需要并发执行时，v2 将新增 `parallel` / `join` 节点，届时再扩展编译语义。
+1. **条件组合器**：只有 1 条入边时，读取 context 中的变量或上游产物，计算 `gate.operands`，再从 `true` / `false`（或 XOR 分支）继续。
+2. **fork/join 汇合点**：AND/OR 节点有多条入边时，作为 join 使用。一个节点的多条**无条件** `out` 出边视为 fork；AND join 会等所有分支完成后再继续，OR join 任一分支完成即继续。
 
-这样设计的原因：状态机的一次转移只能有一个目标；若在单控制流上实现「多入边 AND join」会在顺序执行中死锁。明确边界可避免用户误解。
+当前 fork/join 采用**确定性串行调度**：AND 会依次执行每条分支再进入 join，OR 只执行优先级最高的一条分支。它不是真正的并发执行，但满足“所有分支完成再继续”（AND）和“任一分支完成即继续”（OR）的语义。真正的并发执行仍留给 v2 的 `parallel` 区域。
+
+- `logic-not` / `logic-xor` 仍然只有 1 条入边。
+- AND/OR 作为 join 时，`operands` 可以为空；非空时会在汇合后继续作为条件过滤。
 
 ### 8.2 and / or / not
 
@@ -964,7 +979,7 @@ export interface GateConfig {
 
 ### 8.4 表达式上下文
 
-JSONata 的输入对象固定为：
+表达式（同步 JSONata 子集，实现在 `src/core/expression`）的输入对象固定为：
 
 ```ts
 {
@@ -975,6 +990,7 @@ JSONata 的输入对象固定为：
 
 示例：`vars.draft != null and $length(vars.draft) > 100`。
 
+- Inspector 的表达式编辑器提供语法高亮、当前流程变量与节点输出快捷插入、常用操作符，以及指向 JSONata 官方文档的链接。
 - 表达式在保存时解析校验，编译时再次校验。
 - 禁止访问 `$env`、网络、文件系统等宿主能力。
 - 表达式超时（默认 50ms）或抛错视为求值失败，运行实例进入 `error` 分支。
@@ -1003,9 +1019,11 @@ check: {
 
 ### 8.6 v2 扩展
 
-- `parallel`：编译为 XState `type: 'parallel'`，用于真正的并发分支。
-- `join-all` / `join-any`：配合 parallel 区域，实现 AND/OR 并发语义。
-- 届时需要新增端口类型、校验规则与运行时事件聚合，不与当前 `logic-*` 混用。
+v1 已支持线性分支的 fork/join（AND 等全部分支，OR 等首个分支），但分支是串行调度的。v2 将新增：
+
+- `parallel`：编译为 XState `type: 'parallel'`，让分支真正并发运行。
+- 真正的并发 join：配合 parallel 区域与运行时事件聚合；复用现有 `logic-and` / `logic-or` 的 join 语义。
+- 更复杂的 fork/join 图形（嵌套 fork、分支共享节点、不同 join 汇合）仍需专门的分析与编译支持。
 
 ## 9. XState 映射与编译
 
@@ -1019,6 +1037,7 @@ check: {
 6. **编译确定性**：同一份 `FlowDocument` 永远产生同一份 config（包括 ID 和顺序）。
 
 > 当前实现锁定 `xstate@6.0.0-beta.7` + `@xstate/react@7.0.0-beta.0`。编辑器 store 使用 v6 authoring API（`schemas`、transition function、`enq`）；编译器输出可序列化的 `MachineJSON`，运行时通过 `machineFromJSON(json, sources)` 注入 guards/actions/actors。所有 v6 API 差异收敛在 `src/core/compiler/xstate-adapter.ts` 与 `src/stores` 适配层。
+> M3 实际实现：`compileFlow()` 先用 `validateFlow()` 拦截结构错误，再构建 v6 code config（内联 transition function 完成 guard 求值与 `vars` 赋值），用 `setup({ actors }).createMachine()` 实例化，最后用 `machineToJSON()` 导出。Demo 动作通过 `createAsyncLogic` 生成 mock actor；运行面板支持运行/停止/发送事件，并展示编译诊断。
 
 `FlowDocument` 的节点字段与 XState 状态字段保持一一对应（`execution` → `entry/invoke/on/after`，`gate` → `always` + guard reference），边则通过源端口语义编译为转移。因此画布状态经 `toFlowDocument()` 序列化后即可直接用于编译；编辑器另提供「复制 XState 配置」与「下载 handlers 模板」两个导出能力。
 
@@ -2024,7 +2043,7 @@ sequenceDiagram
 | `xstate` | 编辑器 store、编译器/运行时；锁定 `6.0.0-beta.7` |
 | `@xstate/react` | React 绑定（编辑器、运行面板）；锁定 `7.0.0-beta.0` |
 | `d3-hierarchy` | 自动布局（`d3.hierarchy` + `d3.tree`） |
-| `jsonata` | 安全表达式 |
+| 内置 `src/core/expression` | 同步 JSONata 子集，供 guard 与模板求值 |
 | `zod` | 文档与动作配置校验 |
 | `zod-to-json-schema` | Inspector 表单 schema |
 | `@ebichu-cc/auth` | 标准版登录 |
@@ -2158,7 +2177,7 @@ src/
 | M0 基础 | 依赖、领域模型、XState 编辑器 actor、localStorage 仓库、受控画布 | 可增删节点并持久化到 localStorage |
 | M1 编辑体验 | CRUD、端口拖拽、连接校验、撤销重做、Inspector | 需求 1、4 验收通过 |
 | M2 嵌套 | subflow 容器、拖入/解组、折叠、内部 start/end、d3.hierarchy 自动布局 | 需求 2 验收通过 |
-| M3 编译 | `compileFlow`、逻辑节点、导出 XState config、Demo 运行 | 需求 5 与「直接作为配置」验收通过 |
+| M3 编译 | `compileFlow`、逻辑节点、fork/join、导出 XState config、Demo 运行、内置演示流程 | 需求 5 与「直接作为配置」验收通过 · **已实现** |
 | M4 动作 | 动作注册表、内置动作、Demo mock、运行时间线 | 需求 3 的 Demo 部分验收通过 |
 | M5 云端持久化 | Auth 适配、FlowDO、D1 索引、R2、API | 需求 6 的标准版保存/列表验收通过 |
 | M6 服务端运行 | RunDO、持久化 clock、审批邮件、事件 API | 人工审批闭环验收通过 |
@@ -2239,7 +2258,7 @@ src/
 | `d3.hierarchy` 只接受树，而流程是 DAG | 跨边交叉、层次感弱于完整分层布局 | 先构造主父生成树再交给 `d3.tree`；cross edge 不参与布局；提供宽度感知 sweep；后续可新增边路由 |
 | localStorage 5MB 限制 | Demo 大数据丢失 | 容量预警、导出、限制单文档 1.5MB |
 | DO SQLite 单对象存储上限 | 超大流程无法保存 | 限制 500 节点 / 2MB 文档；超出引导拆分 |
-| 逻辑节点被误解为并发网关 | 用户预期不符 | UI 明确标注「条件组合器」；文档与示例说明；v2 提供 parallel/join |
+| 逻辑节点被误解为并发网关 | 用户预期不符 | AND/OR 多入边按 join 提示；分支串行调度在 UI/文档中说明；v2 提供真正的 parallel |
 | 服务端动作安全（SSRF、密钥泄漏） | 安全事故 | allowlist、私网拦截、secretRef、审计日志 |
 | 邮件送达率 | 审批通知失败 | 提供站内审批与重发；记录投递状态 |
 | 长时间运行的 DO 成本 | 费用上升 | 限制并发/步数/时长；等待审批时释放 actor，仅保留快照 |
@@ -2249,7 +2268,7 @@ src/
 1. **XState 6 beta 升级策略**：每次 beta 升级是否保留现有 snapshot？何时切到 stable？升级差异始终收敛在 `xstate-adapter.ts` 与 `src/stores`。
 2. **`xstate/durable` 采用时机**：实验 API 稳定前，RunDO 是否继续使用自研 snapshot + clock + inbox。
 3. **`@ebichu-cc/auth` 契约**：会话格式、cookie 名称、用户 ID 类型、是否支持组织/租户。
-4. **并发语义**：是否需要在 v2 引入 `parallel` / `join-all` / `join-any`，以及届时与现有 `logic-*` 的 UI 区分。
+4. **并发语义**：v1 的 fork/join 是串行调度；v2 是否引入 `parallel` 区域让分支真正并发，以及届时与现有 `logic-*` 的 UI 区分。
 5. **协作编辑**：是否规划多人实时协同；若需要，应尽早决定 Yjs 与 DO 的结合方式。
 6. **模型供应商**：仅 Workers AI，还是需要 OpenAI/Anthropic 等外部网关。
 7. **运行历史保留策略**：30 天是否合适；是否需要导出/归档。

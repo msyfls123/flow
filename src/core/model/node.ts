@@ -54,9 +54,16 @@ export type NodeExecution =
   | { kind: 'wait'; steps?: ActionStep[]; wait: WaitSpec }
   | { kind: 'final'; outcome: 'success' | 'failure' };
 
+export interface GateBranch {
+  key: string;
+  label?: string;
+}
+
 export interface GateConfig {
-  /** JSONata boolean expressions evaluated against { vars, meta }. */
+  /** Boolean expressions evaluated against { vars, meta }. */
   operands: string[];
+  /** XOR only: branch handles rendered on the node, keyed by `out:branch:<key>`. */
+  branches?: GateBranch[];
 }
 
 export interface MachineOverrides {

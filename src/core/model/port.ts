@@ -47,7 +47,8 @@ export function isAssignable(source: ValueType, target: ValueType): boolean {
 export function getHandles(node: FlowNode): HandleSpec[] {
   switch (node.type) {
     case 'start':
-      return [{ id: 'out', kind: 'source', type: 'any', label: '输出', maxEdges: 1 }];
+      // Multiple branches are allowed; all but one must carry a condition.
+      return [{ id: 'out', kind: 'source', type: 'any', label: '输出' }];
 
     case 'end':
       return [{ id: 'in', kind: 'target', type: 'any', label: '输入' }];
@@ -61,6 +62,14 @@ export function getHandles(node: FlowNode): HandleSpec[] {
 
     case 'logic-and':
     case 'logic-or':
+      // Multiple inputs are supported as a fork/join boundary. The compiler
+      // waits for all branches (AND) or the first branch (OR) before leaving.
+      return [
+        { id: 'in', kind: 'target', type: 'any', label: '输入' },
+        { id: 'out:true', kind: 'source', type: 'boolean', label: '真', maxEdges: 1 },
+        { id: 'out:false', kind: 'source', type: 'boolean', label: '假', maxEdges: 1 },
+      ];
+
     case 'logic-not':
       return [
         { id: 'in', kind: 'target', type: 'any', label: '输入', maxEdges: 1 },
@@ -68,16 +77,27 @@ export function getHandles(node: FlowNode): HandleSpec[] {
         { id: 'out:false', kind: 'source', type: 'boolean', label: '假', maxEdges: 1 },
       ];
 
-    case 'logic-xor':
+    case 'logic-xor': {
+      const branches = node.data.gate?.branches ?? [];
       return [
         { id: 'in', kind: 'target', type: 'any', label: '输入', maxEdges: 1 },
+        ...branches.map((branch) => ({
+          id: `out:branch:${branch.key}`,
+          kind: 'source' as const,
+          type: 'any' as const,
+          label: branch.label ?? branch.key,
+          maxEdges: 1,
+        })),
         { id: 'out:else', kind: 'source', type: 'any', label: '兜底', maxEdges: 1 },
       ];
+    }
 
     case 'task': {
       const handles: HandleSpec[] = [
         { id: 'in', kind: 'target', type: 'any', label: '输入' },
-        { id: 'out', kind: 'source', type: 'any', label: '输出', maxEdges: 1 },
+        // Multiple `out` edges are allowed as long as every edge except one
+        // carries a condition. The fan-out rule is enforced by validation.
+        { id: 'out', kind: 'source', type: 'any', label: '输出' },
         { id: 'out:error', kind: 'source', type: 'object', label: '错误', maxEdges: 1 },
       ];
 

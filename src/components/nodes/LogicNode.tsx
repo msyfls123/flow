@@ -1,5 +1,6 @@
 import { Handle, Position, type NodeProps } from '@xyflow/react';
 import type { FlowNode, FlowNodeType } from '@/core/model';
+import { useEditorSelector } from '@/stores';
 import { cn } from '@/lib/utils';
 import { NodeAddButton, NodeDeleteButton } from './NodeShell';
 
@@ -21,6 +22,21 @@ export function LogicNode({ id, type, data, selected }: NodeProps<FlowNode>) {
   const meta = LOGIC_LABELS[nodeType];
   const operandCount = data.gate?.operands.length ?? 0;
   const isXor = nodeType === 'logic-xor';
+  const branches = isXor ? (data.gate?.branches ?? []) : [];
+  const incoming = useEditorSelector(
+    (snapshot) =>
+      snapshot.context.doc.edges.filter(
+        (edge) => !edge.data?.disabled && edge.target === id,
+      ).length,
+  );
+  const isJoin = !isXor && nodeType !== 'logic-not' && incoming > 1;
+  const subtitle = isXor
+    ? meta.description
+    : isJoin
+      ? `join · ${incoming} 个输入${operandCount > 0 ? ` · ${operandCount} 个条件` : ''}`
+      : `${operandCount} 个条件 · ${meta.description}`;
+  const branchLeft = (index: number, total: number) =>
+    `${((index + 1) / (total + 1)) * 100}%`;
 
   return (
     <div
@@ -43,7 +59,7 @@ export function LogicNode({ id, type, data, selected }: NodeProps<FlowNode>) {
           </span>
           <div className="mt-1 truncate text-sm font-medium">{data.label}</div>
           <div className="mt-0.5 text-[11px] text-muted-foreground">
-            {isXor ? meta.description : `${operandCount} 个条件 · ${meta.description}`}
+            {subtitle}
           </div>
         </div>
         <div className="flex items-center gap-0.5">
@@ -57,14 +73,29 @@ export function LogicNode({ id, type, data, selected }: NodeProps<FlowNode>) {
 
       {isXor ? (
         <>
+          {branches.map((branch, index) => (
+            <Handle
+              key={branch.key}
+              type="source"
+              position={Position.Bottom}
+              id={`out:branch:${branch.key}`}
+              style={{ left: branchLeft(index, branches.length + 1) }}
+              className="size-2.5 border-2 border-background bg-sky-500"
+            />
+          ))}
           <Handle
             type="source"
             position={Position.Bottom}
             id="out:else"
-            className="size-2.5 border-2 border-background bg-primary"
+            style={{ left: branchLeft(branches.length, branches.length + 1) }}
+            className="size-2.5 border-2 border-border bg-muted-foreground"
           />
-          <div className="border-t px-3 py-1 text-center text-[10px] text-muted-foreground">
-            else
+          <div className="flex justify-around border-t px-3 py-1 text-[10px] text-muted-foreground">
+            {branches.map((branch) => (
+              <span key={branch.key}>{branch.label ?? branch.key}</span>
+            ))}
+            {branches.length === 0 && <span>分支</span>}
+            <span className="text-muted-foreground/70">else</span>
           </div>
         </>
       ) : (

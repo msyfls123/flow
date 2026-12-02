@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Background,
   ConnectionLineType,
@@ -10,6 +10,7 @@ import {
 } from '@xyflow/react';
 import { Inspector } from '@/components/canvas/Inspector';
 import { EditorToolbar } from '@/components/canvas/EditorToolbar';
+import { RunPanel } from '@/components/canvas/RunPanel';
 import { edgeTypes } from '@/components/edges';
 import { nodeTypes } from '@/components/nodes';
 import {
@@ -18,6 +19,7 @@ import {
   type FlowEdge,
   type FlowNode,
 } from '@/core/model';
+import { compileFlow } from '@/core/compiler';
 import {
   CONNECTABLE_NODE_TYPES,
   validateConnection,
@@ -107,6 +109,35 @@ export function Flow() {
   const [pendingConnection, setPendingConnection] =
     useState<PendingConnection | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [runOpen, setRunOpen] = useState(false);
+  const [runRequest, setRunRequest] = useState(0);
+
+  const startRun = useCallback(() => {
+    setRunOpen(true);
+    setRunRequest((value) => value + 1);
+  }, []);
+
+  const exportDefinition = useCallback(() => {
+    const result = compileFlow(doc);
+    if (!result.ok || !result.definition) {
+      setFeedback(
+        result.diagnostics.find((item) => item.severity === 'error')?.message ??
+          '流程校验未通过，无法导出',
+      );
+      return;
+    }
+
+    const blob = new Blob([JSON.stringify(result.definition, null, 2)], {
+      type: 'application/json',
+    });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = `${doc.id || 'flow'}.xstate.json`;
+    anchor.click();
+    URL.revokeObjectURL(url);
+    setFeedback('已导出 XState 配置');
+  }, [doc]);
 
   useEffect(() => {
     let cancelled = false;
@@ -179,6 +210,12 @@ export function Flow() {
       const modifier = event.metaKey || event.ctrlKey;
       if (!modifier) return;
 
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        startRun();
+        return;
+      }
+
       const key = event.key.toLowerCase();
       if (key === 'z') {
         event.preventDefault();
@@ -194,7 +231,7 @@ export function Flow() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [actorRef]);
+  }, [actorRef, startRun]);
 
   if (!hydrated) {
     return (
@@ -306,9 +343,19 @@ export function Flow() {
           <Controls position="bottom-right" />
           <MiniMap position="bottom-left" pannable zoomable />
           <Panel position="top-left">
-            <EditorToolbar />
+            <EditorToolbar
+              runOpen={runOpen}
+              onRun={startRun}
+              onExport={exportDefinition}
+            />
           </Panel>
         </ReactFlow>
+
+        <RunPanel
+          open={runOpen}
+          runRequest={runRequest}
+          onClose={() => setRunOpen(false)}
+        />
 
         {pendingConnection && (
           <>

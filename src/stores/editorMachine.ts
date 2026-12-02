@@ -9,7 +9,6 @@ import {
 import { createActorContext } from '@xstate/react';
 import { setup, types } from 'xstate';
 import {
-  createDefaultDocument,
   createEdgeId,
   createNode,
   DEMO_FLOW_ID,
@@ -20,7 +19,9 @@ import {
   type FlowNode,
   type FlowNodeData,
   type FlowNodeType,
+  type VariableDef,
 } from '@/core/model';
+import { createDemoDocument } from '@/core/demo';
 import { layoutFlow } from '@/core/layout';
 import { demoFlowRepository } from '@/core/persistence';
 import { validateConnection } from '@/core/validation';
@@ -28,6 +29,14 @@ import type { PersistenceEvent } from '@/stores/persistenceActor';
 import { persistenceActor } from '@/stores/persistenceActor';
 
 export type SaveStatus = 'idle' | 'saving' | 'saved' | 'error';
+
+export interface RunSnapshotView {
+  status: string;
+  value: unknown;
+  vars: Record<string, unknown>;
+  outcome?: string;
+  at: number;
+}
 
 export interface EditorContext {
   doc: FlowDocument;
@@ -41,6 +50,8 @@ export interface EditorContext {
   historyKey?: string;
   historyAt: number;
   layoutRev: number;
+  /** Latest run snapshot, kept outside the document and never persisted. */
+  lastRun?: RunSnapshotView;
 }
 
 interface Position {
@@ -602,10 +613,9 @@ function addConnection(
 }
 
 function resetDocument(doc: FlowDocument): FlowDocument {
-  const fresh = createDefaultDocument({
+  const fresh = createDemoDocument({
     id: doc.id,
     version: doc.version,
-    title: '未命名流程',
     now: Date.now(),
   });
   return {
@@ -658,6 +668,7 @@ export const editorMachine = setup({
       EDGE_UPDATE: types<{ id: string; data: Partial<EdgeData> }>(),
       REMOVE_SELECTED: types<{}>(),
       TITLE_SET: types<{ title: string }>(),
+      VARIABLES_SET: types<{ variables: VariableDef[] }>(),
       FLOW_RESET: types<{}>(),
       FLOW_LAYOUT: types<{}>(),
       NODE_REPARENT: types<{
@@ -669,6 +680,13 @@ export const editorMachine = setup({
       UNDO: types<{}>(),
       REDO: types<{}>(),
       FLUSH_SAVE: types<{}>(),
+      RUN_SNAPSHOT: types<{
+        status: string;
+        value: unknown;
+        vars: Record<string, unknown>;
+        outcome?: string;
+      }>(),
+      RUN_CLEAR: types<{}>(),
       SAVE_SUCCESS: types<{ version: number; updatedAt: number }>(),
       SAVE_ERROR: types<{ message: string }>(),
     },
@@ -680,7 +698,7 @@ export const editorMachine = setup({
   id: 'editor',
   initial: 'booting',
   context: {
-    doc: createDefaultDocument({ now: 0 }),
+    doc: createDemoDocument({ now: 0 }),
     hydrated: false,
     dirty: false,
     saveStatus: 'idle',
@@ -710,6 +728,7 @@ export const editorMachine = setup({
             historyKey: undefined,
             historyAt: 0,
             layoutRev: 0,
+            lastRun: undefined,
           },
         }),
         HYDRATE_ERROR: ({ event }) => ({
@@ -925,11 +944,27 @@ export const editorMachine = setup({
           };
         },
 
+        VARIABLES_SET: ({ context, event }, enq) => {
+          const doc = {
+            ...context.doc,
+            variables: event.variables.filter((variable) =>
+              variable.key.trim(),
+            ),
+          };
+          schedulePersistenceSave(enq, doc);
+          return {
+            context: commitPatch(context, doc, 'variables'),
+          };
+        },
+
         FLOW_RESET: ({ context }, enq) => {
           const doc = resetDocument(context.doc);
           schedulePersistenceSave(enq, doc);
           return {
-            context: commitPatch(context, doc, `reset:${Date.now()}`),
+            context: {
+              ...commitPatch(context, doc, `reset:${Date.now()}`),
+              lastRun: undefined,
+            },
           };
         },
 
@@ -1019,6 +1054,22 @@ export const editorMachine = setup({
           enq.sendTo('persistence', { type: 'persist.flush' });
         },
 
+        RUN_SNAPSHOT: ({ event }) => ({
+          context: {
+            lastRun: {
+              status: event.status,
+              value: event.value,
+              vars: event.vars,
+              outcome: event.outcome,
+              at: Date.now(),
+            },
+          },
+        }),
+
+        RUN_CLEAR: () => ({
+          context: { lastRun: undefined },
+        }),
+
         SAVE_SUCCESS: ({ context, event }) => ({
           context: {
             doc: {
@@ -1052,7 +1103,7 @@ export function loadInitialDocument(): Promise<FlowDocument> {
     initialDocumentPromise = (async () => {
       const existing = await demoFlowRepository.get(DEMO_FLOW_ID);
       if (existing) return existing;
-      return demoFlowRepository.create(createDefaultDocument());
+      return demoFlowRepository.create(createDemoDocument());
     })().catch((error: unknown) => {
       initialDocumentPromise = undefined;
       throw error;

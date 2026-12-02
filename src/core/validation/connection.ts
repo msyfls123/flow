@@ -42,10 +42,23 @@ function findHandle(
   id: string,
   kind: HandleSpec['kind'],
 ): HandleSpec | undefined {
-  return getHandles(node).find(
-    (handle) => handle.id === id && handle.kind === kind,
+  const handle = getHandles(node).find(
+    (item) => item.id === id && item.kind === kind,
   );
+  if (handle) return handle;
+
+  // XOR branch handles are derived from edges instead of being persisted on
+  // the node, so any `out:branch:<key>` handle is a valid source.
+  if (
+    kind === 'source' &&
+    node.type === 'logic-xor' &&
+    id.startsWith('out:branch:')
+  ) {
+    return { id, kind: 'source', type: 'any', label: id.slice(11) };
+  }
+  return undefined;
 }
+
 
 function handleLabel(handle: HandleSpec): string {
   return handle.label ?? handle.id;

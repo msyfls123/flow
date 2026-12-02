@@ -1,4 +1,4 @@
-import { Trash2, Ungroup } from 'lucide-react';
+import { Plus, Trash2, Ungroup } from 'lucide-react';
 import {
   getHandles,
   NODE_TYPE_LABELS,
@@ -8,6 +8,8 @@ import {
   type FlowNodeData,
 } from '@/core/model';
 import { useEditorActorRef, useEditorSelector } from '@/stores';
+import { ExpressionEditor } from './ExpressionEditor';
+import { VariablesPanel } from './VariablesPanel';
 
 const fieldClass =
   'w-full rounded border border-border bg-background px-2 py-1.5 text-sm outline-none focus:border-ring';
@@ -28,8 +30,202 @@ function executionLabel(node: FlowNode): string {
   }
 }
 
+function literalText(value: unknown): string {
+  if (value === undefined) return '';
+  if (typeof value === 'string') return value;
+  try {
+    return JSON.stringify(value);
+  } catch {
+    return String(value);
+  }
+}
+
+function parseLiteral(text: string): unknown {
+  if (text.trim() === '') return '';
+  try {
+    return JSON.parse(text);
+  } catch {
+    return text;
+  }
+}
+
+function NodeWritesEditor({
+  node,
+  update,
+}: {
+  node: FlowNode;
+  update: (data: Partial<FlowNodeData>) => void;
+}) {
+  const execution = node.data.execution;
+  if (!execution) return null;
+
+  if (execution.kind === 'invoke') {
+    return (
+      <div>
+        <label className={labelClass} htmlFor="inspector-invoke-assign">
+          输出写入 vars
+        </label>
+        <input
+          id="inspector-invoke-assign"
+          className={`${fieldClass} font-mono text-xs`}
+          placeholder={`默认 vars.${node.id}`}
+          value={execution.invoke.assignTo ?? ''}
+          onChange={(event) =>
+            update({
+              execution: {
+                ...execution,
+                invoke: {
+                  ...execution.invoke,
+                  assignTo: event.target.value || undefined,
+                },
+              },
+            })
+          }
+        />
+        <p className="mt-1 text-[10px] text-muted-foreground">
+          动作输出会写入该路径；留空时写入 vars.&lt;nodeId&gt;。
+        </p>
+      </div>
+    );
+  }
+
+  if (execution.kind !== 'instant') return null;
+  const steps = execution.steps ?? [];
+
+  const setSteps = (next: typeof steps) => {
+    update({ execution: { ...execution, steps: next } });
+  };
+
+  return (
+    <div>
+      <div className="flex items-center justify-between">
+        <div className={labelClass}>写入变量（运行节点时）</div>
+        <button
+          type="button"
+          aria-label="添加赋值步骤"
+          title="添加赋值步骤"
+          className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+          onClick={() => {
+            let index = steps.length + 1;
+            while (steps.some((step) => step.id === `set${index}`)) {
+              index += 1;
+            }
+            setSteps([
+              ...steps,
+              {
+                id: `set${index}`,
+                type: 'data.set',
+                config: { value: '' },
+                assignTo: '',
+              },
+            ]);
+          }}
+        >
+          <Plus className="size-3.5" />
+        </button>
+      </div>
+
+      <div className="mt-1 space-y-2">
+        {steps.length === 0 && (
+          <p className="text-[10px] text-muted-foreground">
+            暂无写入步骤。添加后，节点进入时会按顺序写入 vars。
+          </p>
+        )}
+        {steps.map((step) => (
+          <div
+            key={step.id}
+            className="space-y-1 rounded border border-border bg-muted/20 p-1.5"
+          >
+            <div className="flex items-center justify-between">
+              <span className="font-mono text-[10px] text-muted-foreground">
+                {step.type}
+              </span>
+              <button
+                type="button"
+                aria-label={`删除步骤 ${step.id}`}
+                title="删除步骤"
+                className="rounded p-0.5 text-destructive hover:bg-destructive/10"
+                onClick={() =>
+                  setSteps(steps.filter((item) => item.id !== step.id))
+                }
+              >
+                <Trash2 className="size-3" />
+              </button>
+            </div>
+            <input
+              aria-label="写入路径"
+              className={`${fieldClass} font-mono text-[11px]`}
+              placeholder={`默认 vars.${step.id}`}
+              value={step.assignTo ?? ''}
+              onChange={(event) =>
+                setSteps(
+                  steps.map((item) =>
+                    item.id === step.id
+                      ? {
+                          ...item,
+                          assignTo: event.target.value || undefined,
+                        }
+                      : item,
+                  ),
+                )
+              }
+            />
+            {step.type === 'data.template' ? (
+              <textarea
+                aria-label="模板"
+                className={`${fieldClass} font-mono text-[11px]`}
+                rows={2}
+                placeholder="例如 {{ vars.topic }}"
+                value={String(step.config?.template ?? '')}
+                onChange={(event) =>
+                  setSteps(
+                    steps.map((item) =>
+                      item.id === step.id
+                        ? {
+                            ...item,
+                            config: {
+                              ...item.config,
+                              template: event.target.value,
+                            },
+                          }
+                        : item,
+                    ),
+                  )
+                }
+              />
+            ) : step.type === 'data.set' ? (
+              <input
+                aria-label="写入值"
+                className={`${fieldClass} font-mono text-[11px]`}
+                placeholder="JSON 或文本"
+                value={literalText(step.config?.value)}
+                onChange={(event) =>
+                  setSteps(
+                    steps.map((item) =>
+                      item.id === step.id
+                        ? {
+                            ...item,
+                            config: {
+                              ...item.config,
+                              value: parseLiteral(event.target.value),
+                            },
+                          }
+                        : item,
+                    ),
+                  )
+                }
+              />
+            ) : null}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function NodeInspector({ node }: { node: FlowNode }) {
   const actorRef = useEditorActorRef();
+  const edges = useEditorSelector((snapshot) => snapshot.context.doc.edges);
 
   const update = (data: Partial<FlowNodeData>) => {
     actorRef.send({ type: 'NODE_UPDATE', id: node.id, data });
@@ -106,10 +302,11 @@ function NodeInspector({ node }: { node: FlowNode }) {
 
       <div className="rounded border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
         执行模式：{executionLabel(node)}
-        <div className="mt-1 text-[10px]">
-          M4 将在这里配置动作、输入输出映射与重试策略。
-        </div>
       </div>
+
+      {node.type === 'task' && (
+        <NodeWritesEditor node={node} update={update} />
+      )}
 
       {node.type === 'end' && (
         <div>
@@ -141,29 +338,95 @@ function NodeInspector({ node }: { node: FlowNode }) {
 
       {node.type.startsWith('logic-') && (
         <div>
-          <label className={labelClass} htmlFor="inspector-logic-operands">
-            条件表达式（JSONata，每行一个）
-          </label>
-          <textarea
-            id="inspector-logic-operands"
-            className={`${fieldClass} font-mono text-xs`}
-            rows={5}
-            value={(node.data.gate?.operands ?? []).join('\n')}
-            onChange={(event) =>
-              update({
-                gate: {
-                  operands: event.target.value
-                    .split('\n')
-                    .map((line) => line.trim())
-                    .filter(Boolean),
-                },
-              })
-            }
-          />
+          {node.type !== 'logic-xor' && (
+            <ExpressionEditor
+              id="inspector-logic-operands"
+              label="条件表达式（JSONata 子集，每行一个）"
+              multiline
+              rows={5}
+              placeholder="例如 vars.score >= 0.8"
+              value={(node.data.gate?.operands ?? []).join('\n')}
+              onChange={(value) =>
+                update({
+                  gate: {
+                    operands: value
+                      .split('\n')
+                      .map((line) => line.trim())
+                      .filter(Boolean),
+                    branches: node.data.gate?.branches,
+                  },
+                })
+              }
+            />
+          )}
           {node.type === 'logic-xor' && (
-            <p className="mt-1 text-[10px] text-muted-foreground">
-              XOR 的分支条件配置在连线上；这里暂不参与编译。
-            </p>
+            <div className="mt-3 space-y-2">
+              <div className={labelClass}>分支端口</div>
+              {(node.data.gate?.branches ?? []).map((branch) => {
+                const handleId = `out:branch:${branch.key}`;
+                const connected = edges.some(
+                  (edge) =>
+                    edge.source === node.id && edge.sourceHandle === handleId,
+                );
+                return (
+                  <div
+                    key={branch.key}
+                    className="flex items-center gap-1 rounded bg-muted/30 px-2 py-1"
+                  >
+                    <span className="font-mono text-[10px] text-muted-foreground">
+                      {handleId}
+                    </span>
+                    <button
+                      type="button"
+                      aria-label={`删除分支 ${branch.key}`}
+                      title={connected ? '请先删除该分支上的连线' : '删除分支'}
+                      disabled={connected}
+                      className="ml-auto rounded p-0.5 text-destructive hover:bg-destructive/10 disabled:opacity-30"
+                      onClick={() =>
+                        update({
+                          gate: {
+                            operands: node.data.gate?.operands ?? [],
+                            branches: (node.data.gate?.branches ?? []).filter(
+                              (item) => item.key !== branch.key,
+                            ),
+                          },
+                        })
+                      }
+                    >
+                      <Trash2 className="size-3.5" />
+                    </button>
+                  </div>
+                );
+              })}
+              <button
+                type="button"
+                className="w-full rounded border border-dashed border-border py-1 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground"
+                onClick={() => {
+                  const existing = node.data.gate?.branches ?? [];
+                  let index = existing.length + 1;
+                  while (
+                    existing.some((item) => item.key === `branch${index}`)
+                  ) {
+                    index += 1;
+                  }
+                  const key = `branch${index}`;
+                  update({
+                    gate: {
+                      operands: node.data.gate?.operands ?? [],
+                      branches: [
+                        ...existing,
+                        { key, label: `分支 ${index}` },
+                      ],
+                    },
+                  });
+                }}
+              >
+                + 添加分支端口
+              </button>
+              <p className="text-[10px] text-muted-foreground">
+                分支条件配置在连线上；out:else 为兜底分支。
+              </p>
+            </div>
           )}
         </div>
       )}
@@ -234,21 +497,14 @@ function EdgeInspector({ edge }: { edge: FlowEdge }) {
         />
       </div>
 
-      <div>
-        <label className={labelClass} htmlFor="inspector-edge-condition">
-          条件（JSONata）
-        </label>
-        <textarea
-          id="inspector-edge-condition"
-          className={`${fieldClass} font-mono text-xs`}
-          rows={4}
-          placeholder="例如 vars.score >= 0.8"
-          value={edge.data?.condition ?? ''}
-          onChange={(event) =>
-            update({ condition: event.target.value || undefined })
-          }
-        />
-      </div>
+      <ExpressionEditor
+        id="inspector-edge-condition"
+        label="条件（JSONata 子集）"
+        rows={4}
+        placeholder="例如 vars.score >= 0.8"
+        value={edge.data?.condition ?? ''}
+        onChange={(value) => update({ condition: value || undefined })}
+      />
 
       <div>
         <label className={labelClass} htmlFor="inspector-edge-priority">
@@ -269,7 +525,8 @@ function EdgeInspector({ edge }: { edge: FlowEdge }) {
           }
         />
         <p className="mt-1 text-[10px] text-muted-foreground">
-          数字越小越先求值；XOR 分支必须填写条件。
+          数字越小越先求值；XOR 分支必须填写条件，start/task
+          有多条 out 出边时除兜底外也都要填写条件。
         </p>
       </div>
 
@@ -324,10 +581,14 @@ export function Inspector() {
             </button>
           </div>
         ) : (
-          <div className="space-y-3 text-xs text-muted-foreground">
-            <p>从节点输出端口拖到空白处，可以创建并自动连接下一个节点。</p>
-            <p>拖到已有节点时，会按端口类型和结构规则进行校验。</p>
-            <p>`Ctrl/Cmd + Z` 撤销，`Ctrl/Cmd + Shift + Z` 重做。</p>
+          <div className="space-y-4">
+            <VariablesPanel editable />
+            <div className="space-y-2 border-t pt-3 text-xs text-muted-foreground">
+              <p>从节点输出端口拖到空白处，可以创建并自动连接下一个节点。</p>
+              <p>拖到已有节点时，会按端口类型和结构规则进行校验。</p>
+              <p>选中连线可在 Inspector 填写 JSONata 条件；逻辑节点的条件在节点属性中。</p>
+              <p>`Ctrl/Cmd + Z` 撤销，`Ctrl/Cmd + Shift + Z` 重做。</p>
+            </div>
           </div>
         )}
       </div>
