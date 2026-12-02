@@ -1,7 +1,7 @@
 import { Handle, Position, type NodeProps } from '@xyflow/react';
 import type { FlowNode, FlowNodeType } from '@/core/model';
 import { cn } from '@/lib/utils';
-import { NodeDeleteButton } from './NodeShell';
+import { NodeAddButton, NodeDeleteButton } from './NodeShell';
 
 const LOGIC_LABELS: Record<
   Extract<FlowNodeType, `logic-${string}`>,
@@ -46,7 +46,13 @@ export function LogicNode({ id, type, data, selected }: NodeProps<FlowNode>) {
             {isXor ? meta.description : `${operandCount} 个条件 · ${meta.description}`}
           </div>
         </div>
-        <NodeDeleteButton id={id} />
+        <div className="flex items-center gap-0.5">
+          <NodeAddButton
+            id={id}
+            sourceHandle={isXor ? 'out:else' : 'out:true'}
+          />
+          <NodeDeleteButton id={id} />
+        </div>
       </div>
 
       {isXor ? (

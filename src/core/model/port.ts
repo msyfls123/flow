@@ -50,7 +50,7 @@ export function getHandles(node: FlowNode): HandleSpec[] {
       return [{ id: 'out', kind: 'source', type: 'any', label: '输出', maxEdges: 1 }];
 
     case 'end':
-      return [{ id: 'in', kind: 'target', type: 'any', label: '输入', maxEdges: 1 }];
+      return [{ id: 'in', kind: 'target', type: 'any', label: '输入' }];
 
     case 'subflow':
       return [
@@ -77,7 +77,7 @@ export function getHandles(node: FlowNode): HandleSpec[] {
     case 'task': {
       const handles: HandleSpec[] = [
         { id: 'in', kind: 'target', type: 'any', label: '输入' },
-        { id: 'out', kind: 'source', type: 'any', label: '输出' },
+        { id: 'out', kind: 'source', type: 'any', label: '输出', maxEdges: 1 },
         { id: 'out:error', kind: 'source', type: 'object', label: '错误', maxEdges: 1 },
       ];
 

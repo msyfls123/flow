@@ -15,6 +15,7 @@ export function SubflowNode({ id, data, selected }: NodeProps<FlowNode>) {
       showTarget
       showSource
       showError
+      addHandle="out"
     />
   );
 }

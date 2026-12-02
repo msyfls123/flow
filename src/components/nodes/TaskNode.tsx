@@ -29,6 +29,7 @@ export function TaskNode({ id, data, selected }: NodeProps<FlowNode>) {
       showTarget
       showSource
       showError
+      addHandle="out"
     />
   );
 }

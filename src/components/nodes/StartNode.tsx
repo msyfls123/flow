@@ -14,6 +14,7 @@ export function StartNode({ id, data, selected }: NodeProps<FlowNode>) {
       selected={selected}
       showTarget={false}
       showSource
+      addHandle="out"
     />
   );
 }

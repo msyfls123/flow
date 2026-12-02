@@ -1,7 +1,8 @@
 import type { ReactNode } from 'react';
 import { Handle, Position } from '@xyflow/react';
-import { Trash2 } from 'lucide-react';
-import { useEditorActorRef } from '@/stores';
+import { Plus, Trash2 } from 'lucide-react';
+import { getHandles } from '@/core/model';
+import { useEditorActorRef, useEditorSelector } from '@/stores';
 import { cn } from '@/lib/utils';
 
 type NodeTone = 'emerald' | 'rose' | 'blue' | 'violet' | 'amber' | 'slate';
@@ -34,6 +35,48 @@ export function NodeDeleteButton({ id }: { id: string }) {
   );
 }
 
+export function NodeAddButton({
+  id,
+  sourceHandle,
+}: {
+  id: string;
+  sourceHandle: string;
+}) {
+  const actorRef = useEditorActorRef();
+  const canAdd = useEditorSelector((snapshot) => {
+    const node = snapshot.context.doc.nodes.find((item) => item.id === id);
+    if (!node) return false;
+    const handle = getHandles(node).find((item) => item.id === sourceHandle);
+    if (!handle) return false;
+    if (handle.maxEdges == null) return true;
+    const count = snapshot.context.doc.edges.filter(
+      (edge) => edge.source === id && edge.sourceHandle === sourceHandle,
+    ).length;
+    return count < handle.maxEdges;
+  });
+
+  return (
+    <button
+      type="button"
+      aria-label="添加下游节点"
+      title={canAdd ? '添加下游任务节点' : '该输出端口已达到最大连接数'}
+      disabled={!canAdd}
+      className="nodrag nopan rounded p-1 text-muted-foreground opacity-0 transition hover:bg-primary/10 hover:text-primary group-hover:opacity-100 disabled:cursor-not-allowed disabled:opacity-30"
+      onClick={(event) => {
+        event.stopPropagation();
+        actorRef.send({
+          type: 'NODE_ADD_AFTER',
+          sourceId: id,
+          sourceHandle,
+          nodeType: 'task',
+        });
+      }}
+    >
+      <Plus className="size-3.5" />
+    </button>
+  );
+}
+
 interface NodeShellProps {
   id: string;
   label: string;
@@ -46,6 +89,7 @@ interface NodeShellProps {
   showTarget?: boolean;
   showSource?: boolean;
   showError?: boolean;
+  addHandle?: string;
   children?: ReactNode;
 }
 
@@ -61,6 +105,7 @@ export function NodeShell({
   showTarget = true,
   showSource = true,
   showError = false,
+  addHandle,
   children,
 }: NodeShellProps) {
   return (
@@ -98,7 +143,10 @@ export function NodeShell({
             </div>
           )}
         </div>
-        <NodeDeleteButton id={id} />
+        <div className="flex items-center gap-0.5">
+          {addHandle && <NodeAddButton id={id} sourceHandle={addHandle} />}
+          <NodeDeleteButton id={id} />
+        </div>
       </div>
 
       {children && (

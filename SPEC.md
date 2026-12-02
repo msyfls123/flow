@@ -717,7 +717,7 @@ const points = tree<LayoutNode>()
 
 ### 6.7 撤销 / 重做与剪贴板
 
-- 编辑器 store 使用 XState actor；撤销/重做通过 XState snapshot 历史实现（M1 引入独立 history actor，历史深度 100，拖拽/输入合并窗口 300ms）。
+- 编辑器 store 使用 XState actor；撤销/重做通过基于 XState context 的文档快照历史实现（历史深度 100，拖拽/输入合并窗口 300ms）。
 - 撤销栈只记录领域数据（nodes/edges/variables/meta），不记录 viewport 临时缩放和选中态。
 - 剪贴板使用应用内内存 + `navigator.clipboard` 文本（`.flow-fragment.json`），支持跨标签页粘贴。
 - 粘贴时重写所有节点 ID、边 ID、`parentId`、XOR 分支键，避免冲突。
@@ -783,7 +783,7 @@ const points = tree<LayoutNode>()
 | 源节点 / 端口 | 最大出边 | 说明 |
 | --- | --- | --- |
 | `start.out` | 1 | 入口唯一 |
-| `task.out` | 无限制，但多于 1 条时必须带 `condition`，且最多 1 条无条件兜底 | 编译为按优先级排序的 `always` |
+| `task.out` | 1（M1/M2 暂定）；M3 起无限制，但多于 1 条时必须带 `condition`，且最多 1 条无条件兜底 | 编译为按优先级排序的 `always` |
 | `task.out:error` | 1 | 单一错误处理 |
 | `task.out:timeout` | 1 | 单一超时处理 |
 | `task.out:event:*` | 1 | 每个事件一个分支 |
@@ -798,6 +798,8 @@ const points = tree<LayoutNode>()
 | `start` | 0 | 入口 |
 | `logic-*` | 1 | 条件节点只有一个控制入口 |
 | `task` / `subflow` / `end` | 无限制 | 多条入边即状态机中的多条转移（merge） |
+
+> M1/M2 尚未提供连线条件编辑，普通输出端口暂时限制 1 条出边；M3 支持 `condition` 后再放开 `task.out`。
 
 ### 7.5 逻辑节点规则
 

@@ -14,6 +14,7 @@ import {
   createNode,
   DEMO_FLOW_ID,
   sanitizeDocumentForStorage,
+  type EdgeData,
   type FlowDocument,
   type FlowEdge,
   type FlowNode,
@@ -21,6 +22,8 @@ import {
   type FlowNodeType,
 } from '@/core/model';
 import { demoFlowRepository } from '@/core/persistence';
+import { validateConnection } from '@/core/validation';
+import type { PersistenceEvent } from '@/stores/persistenceActor';
 import { persistenceActor } from '@/stores/persistenceActor';
 
 export type SaveStatus = 'idle' | 'saving' | 'saved' | 'error';
@@ -32,12 +35,19 @@ export interface EditorContext {
   saveStatus: SaveStatus;
   lastSavedAt?: number;
   error?: string;
+  past: FlowDocument[];
+  future: FlowDocument[];
+  historyKey?: string;
+  historyAt: number;
 }
 
 interface Position {
   x: number;
   y: number;
 }
+
+const HISTORY_LIMIT = 100;
+const HISTORY_COALESCE_MS = 300;
 
 function isPersistentNodeChange(changes: NodeChange<FlowNode>[]): boolean {
   return changes.some(
@@ -47,6 +57,55 @@ function isPersistentNodeChange(changes: NodeChange<FlowNode>[]): boolean {
 
 function isPersistentEdgeChange(changes: EdgeChange<FlowEdge>[]): boolean {
   return changes.some((change) => change.type !== 'select');
+}
+
+function changesKey(
+  prefix: string,
+  changes: Array<{ type: string; id: string }>,
+): string {
+  const signature = changes
+    .map((change) => `${change.type}:${change.id}`)
+    .sort()
+    .join(',');
+  return `${prefix}:${signature}`;
+}
+
+function commitPatch(
+  context: EditorContext,
+  doc: FlowDocument,
+  historyKey: string,
+): Partial<EditorContext> {
+  const now = Date.now();
+  const shouldRecord =
+    context.historyKey !== historyKey ||
+    now - context.historyAt > HISTORY_COALESCE_MS;
+
+  return {
+    doc,
+    past: shouldRecord
+      ? [...context.past, context.doc].slice(-HISTORY_LIMIT)
+      : context.past,
+    future: [],
+    historyKey,
+    historyAt: now,
+    dirty: true,
+    saveStatus: 'saving',
+    error: undefined,
+  };
+}
+
+function withCurrentVersion(
+  snapshot: FlowDocument,
+  current: FlowDocument,
+): FlowDocument {
+  return {
+    ...snapshot,
+    version: current.version,
+    meta: {
+      ...snapshot.meta,
+      updatedAt: current.meta.updatedAt,
+    },
+  };
 }
 
 function applyNodesChange(
@@ -80,13 +139,54 @@ function applyEdgesChange(
   };
 }
 
+function createEdge(
+  source: string,
+  target: string,
+  sourceHandle: string,
+  targetHandle = 'in',
+): FlowEdge {
+  return {
+    id: createEdgeId(),
+    source,
+    target,
+    sourceHandle,
+    targetHandle,
+    type: 'custom',
+  };
+}
+
 function addNodeToDocument(
   doc: FlowDocument,
   nodeType: FlowNodeType,
   position: Position,
-): FlowDocument {
+): { doc: FlowDocument; node: FlowNode } {
   const node = createNode(nodeType, position);
   return {
+    node,
+    doc: {
+      ...doc,
+      nodes: [
+        ...doc.nodes.map((existing) =>
+          existing.selected ? { ...existing, selected: false } : existing,
+        ),
+        node,
+      ],
+    },
+  };
+}
+
+function addConnectedNode(
+  doc: FlowDocument,
+  sourceId: string,
+  sourceHandle: string,
+  nodeType: FlowNodeType,
+  position: Position,
+): { doc: FlowDocument; node: FlowNode; edge: FlowEdge } | null {
+  const source = doc.nodes.find((node) => node.id === sourceId);
+  if (!source) return null;
+
+  const node = createNode(nodeType, position);
+  const provisional: FlowDocument = {
     ...doc,
     nodes: [
       ...doc.nodes.map((existing) =>
@@ -95,6 +195,31 @@ function addNodeToDocument(
       node,
     ],
   };
+
+  const validation = validateConnection(provisional, {
+    source: sourceId,
+    target: node.id,
+    sourceHandle,
+    targetHandle: 'in',
+  });
+  if (!validation.ok) return null;
+
+  const edge = createEdge(sourceId, node.id, sourceHandle, 'in');
+  return {
+    node,
+    edge,
+    doc: { ...provisional, edges: addEdge(edge, provisional.edges) },
+  };
+}
+
+function nextNodePosition(doc: FlowDocument, sourceId: string): Position {
+  const source = doc.nodes.find((node) => node.id === sourceId);
+  if (!source) return { x: 0, y: 0 };
+
+  const outgoing = doc.edges.filter((edge) => edge.source === sourceId).length;
+  return doc.settings.direction === 'LR'
+    ? { x: source.position.x + 260, y: source.position.y + outgoing * 60 }
+    : { x: source.position.x + outgoing * 40, y: source.position.y + 160 };
 }
 
 function updateNodeInDocument(
@@ -106,6 +231,21 @@ function updateNodeInDocument(
     ...doc,
     nodes: doc.nodes.map((node) =>
       node.id === id ? { ...node, data: { ...node.data, ...data } } : node,
+    ),
+  };
+}
+
+function updateEdgeInDocument(
+  doc: FlowDocument,
+  id: string,
+  data: Partial<EdgeData>,
+): FlowDocument {
+  return {
+    ...doc,
+    edges: doc.edges.map((edge) =>
+      edge.id === id
+        ? { ...edge, data: { ...(edge.data ?? {}), ...data } }
+        : edge,
     ),
   };
 }
@@ -147,36 +287,15 @@ function removeSelectionFromDocument(doc: FlowDocument): FlowDocument {
   };
 }
 
-function canConnect(doc: FlowDocument, connection: Connection): boolean {
-  const { source, target, sourceHandle, targetHandle } = connection;
-  if (!source || !target || source === target) return false;
-
-  return !doc.edges.some(
-    (edge) =>
-      edge.source === source &&
-      edge.target === target &&
-      (edge.sourceHandle ?? null) === sourceHandle &&
-      (edge.targetHandle ?? null) === targetHandle,
-  );
-}
-
 function addConnection(
   doc: FlowDocument,
   connection: Connection,
-): FlowDocument {
+): { doc: FlowDocument; edge: FlowEdge } | null {
   const { source, target, sourceHandle, targetHandle } = connection;
-  if (!source || !target) return doc;
+  if (!source || !target || !sourceHandle || !targetHandle) return null;
 
-  const edge: FlowEdge = {
-    id: createEdgeId(),
-    source,
-    target,
-    sourceHandle: sourceHandle ?? undefined,
-    targetHandle: targetHandle ?? undefined,
-    type: 'custom',
-  };
-
-  return { ...doc, edges: addEdge(edge, doc.edges) };
+  const edge = createEdge(source, target, sourceHandle, targetHandle);
+  return { edge, doc: { ...doc, edges: addEdge(edge, doc.edges) } };
 }
 
 function resetDocument(doc: FlowDocument): FlowDocument {
@@ -195,6 +314,20 @@ function resetDocument(doc: FlowDocument): FlowDocument {
   };
 }
 
+interface PersistenceEnqueue {
+  sendTo: (target: string, event: PersistenceEvent) => void;
+}
+
+function schedulePersistenceSave(
+  enq: PersistenceEnqueue,
+  doc: FlowDocument,
+): void {
+  enq.sendTo('persistence', {
+    type: 'persist.schedule',
+    doc: sanitizeDocumentForStorage(doc),
+  });
+}
+
 export const editorMachine = setup({
   schemas: {
     context: types<EditorContext>(),
@@ -205,12 +338,26 @@ export const editorMachine = setup({
       EDGES_CHANGE: types<{ changes: EdgeChange<FlowEdge>[] }>(),
       CONNECT: types<{ connection: Connection }>(),
       NODE_ADD: types<{ nodeType: FlowNodeType; position: Position }>(),
+      NODE_ADD_CONNECTED: types<{
+        sourceId: string;
+        sourceHandle: string;
+        nodeType: FlowNodeType;
+        position: Position;
+      }>(),
+      NODE_ADD_AFTER: types<{
+        sourceId: string;
+        sourceHandle: string;
+        nodeType: FlowNodeType;
+      }>(),
       NODE_UPDATE: types<{ id: string; data: Partial<FlowNodeData> }>(),
       NODES_REMOVE: types<{ ids: string[] }>(),
       EDGE_REMOVE: types<{ id: string }>(),
+      EDGE_UPDATE: types<{ id: string; data: Partial<EdgeData> }>(),
       REMOVE_SELECTED: types<{}>(),
       TITLE_SET: types<{ title: string }>(),
       FLOW_RESET: types<{}>(),
+      UNDO: types<{}>(),
+      REDO: types<{}>(),
       FLUSH_SAVE: types<{}>(),
       SAVE_SUCCESS: types<{ version: number; updatedAt: number }>(),
       SAVE_ERROR: types<{ message: string }>(),
@@ -227,6 +374,9 @@ export const editorMachine = setup({
     hydrated: false,
     dirty: false,
     saveStatus: 'idle',
+    past: [],
+    future: [],
+    historyAt: 0,
   },
   invoke: {
     id: 'persistence',
@@ -244,6 +394,10 @@ export const editorMachine = setup({
             saveStatus: 'saved',
             lastSavedAt: event.doc.meta.updatedAt,
             error: undefined,
+            past: [],
+            future: [],
+            historyKey: undefined,
+            historyAt: 0,
           },
         }),
         HYDRATE_ERROR: ({ event }) => ({
@@ -252,6 +406,9 @@ export const editorMachine = setup({
             hydrated: true,
             saveStatus: 'error',
             error: event.message,
+            past: [],
+            future: [],
+            historyAt: 0,
           },
         }),
       },
@@ -265,17 +422,13 @@ export const editorMachine = setup({
             return { context: { doc } };
           }
 
-          enq.sendTo('persistence', {
-            type: 'persist.schedule',
-            doc: sanitizeDocumentForStorage(doc),
-          });
+          schedulePersistenceSave(enq, doc);
           return {
-            context: {
+            context: commitPatch(
+              context,
               doc,
-              dirty: true,
-              saveStatus: 'saving',
-              error: undefined,
-            },
+              changesKey('nodes', event.changes),
+            ),
           };
         },
 
@@ -286,71 +439,98 @@ export const editorMachine = setup({
             return { context: { doc } };
           }
 
-          enq.sendTo('persistence', {
-            type: 'persist.schedule',
-            doc: sanitizeDocumentForStorage(doc),
-          });
+          schedulePersistenceSave(enq, doc);
           return {
-            context: {
+            context: commitPatch(
+              context,
               doc,
-              dirty: true,
-              saveStatus: 'saving',
-              error: undefined,
-            },
+              changesKey('edges', event.changes),
+            ),
           };
         },
 
         CONNECT: ({ context, event }, enq) => {
-          if (!canConnect(context.doc, event.connection)) return;
+          if (!validateConnection(context.doc, event.connection).ok) return;
 
-          const doc = addConnection(context.doc, event.connection);
-          enq.sendTo('persistence', {
-            type: 'persist.schedule',
-            doc: sanitizeDocumentForStorage(doc),
-          });
+          const next = addConnection(context.doc, event.connection);
+          if (!next) return;
+
+          schedulePersistenceSave(enq, next.doc);
           return {
-            context: {
-              doc,
-              dirty: true,
-              saveStatus: 'saving',
-              error: undefined,
-            },
+            context: commitPatch(
+              context,
+              next.doc,
+              `connect:${next.edge.id}`,
+            ),
           };
         },
 
         NODE_ADD: ({ context, event }, enq) => {
-          const doc = addNodeToDocument(
+          const next = addNodeToDocument(
             context.doc,
             event.nodeType,
             event.position,
           );
-          enq.sendTo('persistence', {
-            type: 'persist.schedule',
-            doc: sanitizeDocumentForStorage(doc),
-          });
+          schedulePersistenceSave(enq, next.doc);
           return {
-            context: {
-              doc,
-              dirty: true,
-              saveStatus: 'saving',
-              error: undefined,
-            },
+            context: commitPatch(
+              context,
+              next.doc,
+              `add:${next.node.id}`,
+            ),
+          };
+        },
+
+        NODE_ADD_CONNECTED: ({ context, event }, enq) => {
+          const next = addConnectedNode(
+            context.doc,
+            event.sourceId,
+            event.sourceHandle,
+            event.nodeType,
+            event.position,
+          );
+          if (!next) return;
+
+          schedulePersistenceSave(enq, next.doc);
+          return {
+            context: commitPatch(
+              context,
+              next.doc,
+              `add-connected:${next.node.id}`,
+            ),
+          };
+        },
+
+        NODE_ADD_AFTER: ({ context, event }, enq) => {
+          const position = nextNodePosition(context.doc, event.sourceId);
+          const next = addConnectedNode(
+            context.doc,
+            event.sourceId,
+            event.sourceHandle,
+            event.nodeType,
+            position,
+          );
+          if (!next) return;
+
+          schedulePersistenceSave(enq, next.doc);
+          return {
+            context: commitPatch(
+              context,
+              next.doc,
+              `add-after:${next.node.id}`,
+            ),
           };
         },
 
         NODE_UPDATE: ({ context, event }, enq) => {
           const doc = updateNodeInDocument(context.doc, event.id, event.data);
-          enq.sendTo('persistence', {
-            type: 'persist.schedule',
-            doc: sanitizeDocumentForStorage(doc),
-          });
+          schedulePersistenceSave(enq, doc);
           return {
-            context: {
+            context: commitPatch(
+              context,
               doc,
-              dirty: true,
-              saveStatus: 'saving',
-              error: undefined,
-            },
+              `node:${event.id}:${Object.keys(event.data).sort().join(',')}`,
+            ),
           };
         },
 
@@ -359,17 +539,13 @@ export const editorMachine = setup({
           if (!context.doc.nodes.some((node) => ids.has(node.id))) return;
 
           const doc = removeNodesFromDocument(context.doc, ids);
-          enq.sendTo('persistence', {
-            type: 'persist.schedule',
-            doc: sanitizeDocumentForStorage(doc),
-          });
+          schedulePersistenceSave(enq, doc);
           return {
-            context: {
+            context: commitPatch(
+              context,
               doc,
-              dirty: true,
-              saveStatus: 'saving',
-              error: undefined,
-            },
+              `remove:${[...ids].sort().join(',')}`,
+            ),
           };
         },
 
@@ -377,38 +553,51 @@ export const editorMachine = setup({
           if (!context.doc.edges.some((edge) => edge.id === event.id)) return;
 
           const doc = removeEdgeFromDocument(context.doc, event.id);
-          enq.sendTo('persistence', {
-            type: 'persist.schedule',
-            doc: sanitizeDocumentForStorage(doc),
-          });
+          schedulePersistenceSave(enq, doc);
           return {
-            context: {
+            context: commitPatch(
+              context,
               doc,
-              dirty: true,
-              saveStatus: 'saving',
-              error: undefined,
-            },
+              `edge-remove:${event.id}`,
+            ),
+          };
+        },
+
+        EDGE_UPDATE: ({ context, event }, enq) => {
+          if (!context.doc.edges.some((edge) => edge.id === event.id)) return;
+
+          const doc = updateEdgeInDocument(context.doc, event.id, event.data);
+          schedulePersistenceSave(enq, doc);
+          return {
+            context: commitPatch(
+              context,
+              doc,
+              `edge:${event.id}:${Object.keys(event.data).sort().join(',')}`,
+            ),
           };
         },
 
         REMOVE_SELECTED: ({ context }, enq) => {
-          const hasSelection =
-            context.doc.nodes.some((node) => node.selected) ||
-            context.doc.edges.some((edge) => edge.selected);
-          if (!hasSelection) return;
+          const selectedNodeIds = context.doc.nodes
+            .filter((node) => node.selected)
+            .map((node) => node.id);
+          const selectedEdgeIds = context.doc.edges
+            .filter((edge) => edge.selected)
+            .map((edge) => edge.id);
+          if (selectedNodeIds.length === 0 && selectedEdgeIds.length === 0) {
+            return;
+          }
 
           const doc = removeSelectionFromDocument(context.doc);
-          enq.sendTo('persistence', {
-            type: 'persist.schedule',
-            doc: sanitizeDocumentForStorage(doc),
-          });
+          schedulePersistenceSave(enq, doc);
           return {
-            context: {
+            context: commitPatch(
+              context,
               doc,
-              dirty: true,
-              saveStatus: 'saving',
-              error: undefined,
-            },
+              `remove-selected:${[...selectedNodeIds, ...selectedEdgeIds]
+                .sort()
+                .join(',')}`,
+            ),
           };
         },
 
@@ -417,13 +606,33 @@ export const editorMachine = setup({
             ...context.doc,
             meta: { ...context.doc.meta, title: event.title },
           };
-          enq.sendTo('persistence', {
-            type: 'persist.schedule',
-            doc: sanitizeDocumentForStorage(doc),
-          });
+          schedulePersistenceSave(enq, doc);
+          return {
+            context: commitPatch(context, doc, 'title'),
+          };
+        },
+
+        FLOW_RESET: ({ context }, enq) => {
+          const doc = resetDocument(context.doc);
+          schedulePersistenceSave(enq, doc);
+          return {
+            context: commitPatch(context, doc, `reset:${Date.now()}`),
+          };
+        },
+
+        UNDO: ({ context }, enq) => {
+          if (context.past.length === 0) return;
+
+          const previous = context.past[context.past.length - 1];
+          const doc = withCurrentVersion(previous, context.doc);
+          schedulePersistenceSave(enq, doc);
           return {
             context: {
               doc,
+              past: context.past.slice(0, -1),
+              future: [context.doc, ...context.future].slice(0, HISTORY_LIMIT),
+              historyKey: undefined,
+              historyAt: 0,
               dirty: true,
               saveStatus: 'saving',
               error: undefined,
@@ -431,15 +640,19 @@ export const editorMachine = setup({
           };
         },
 
-        FLOW_RESET: ({ context }, enq) => {
-          const doc = resetDocument(context.doc);
-          enq.sendTo('persistence', {
-            type: 'persist.schedule',
-            doc: sanitizeDocumentForStorage(doc),
-          });
+        REDO: ({ context }, enq) => {
+          if (context.future.length === 0) return;
+
+          const next = context.future[0];
+          const doc = withCurrentVersion(next, context.doc);
+          schedulePersistenceSave(enq, doc);
           return {
             context: {
               doc,
+              past: [...context.past, context.doc].slice(-HISTORY_LIMIT),
+              future: context.future.slice(1),
+              historyKey: undefined,
+              historyAt: 0,
               dirty: true,
               saveStatus: 'saving',
               error: undefined,

@@ -40,6 +40,12 @@ export function EditorToolbar() {
   const nodeCount = useEditorSelector(
     (snapshot) => snapshot.context.doc.nodes.length,
   );
+  const canUndo = useEditorSelector(
+    (snapshot) => snapshot.context.past.length > 0,
+  );
+  const canRedo = useEditorSelector(
+    (snapshot) => snapshot.context.future.length > 0,
+  );
   const { screenToFlowPosition } = useReactFlow();
 
   const addNode = (type: FlowNodeType) => {
@@ -75,6 +81,27 @@ export function EditorToolbar() {
         }
         onKeyDown={(event) => event.stopPropagation()}
       />
+
+      <span className="h-5 w-px bg-border" />
+
+      <button
+        type="button"
+        className="rounded border border-border bg-background px-2 py-1 text-[11px] hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
+        disabled={!canUndo}
+        title="撤销 (Ctrl/Cmd+Z)"
+        onClick={() => actorRef.send({ type: 'UNDO' })}
+      >
+        撤销
+      </button>
+      <button
+        type="button"
+        className="rounded border border-border bg-background px-2 py-1 text-[11px] hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
+        disabled={!canRedo}
+        title="重做 (Ctrl/Cmd+Shift+Z)"
+        onClick={() => actorRef.send({ type: 'REDO' })}
+      >
+        重做
+      </button>
 
       <span className="h-5 w-px bg-border" />
 
