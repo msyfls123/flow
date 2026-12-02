@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Background,
   ConnectionLineType,
@@ -6,12 +6,18 @@ import {
   MiniMap,
   Panel,
   ReactFlow,
+  useReactFlow,
 } from '@xyflow/react';
 import { Inspector } from '@/components/canvas/Inspector';
 import { EditorToolbar } from '@/components/canvas/EditorToolbar';
 import { edgeTypes } from '@/components/edges';
 import { nodeTypes } from '@/components/nodes';
-import { NODE_TYPE_LABELS } from '@/core/model';
+import {
+  NODE_TYPE_LABELS,
+  type FlowDocument,
+  type FlowEdge,
+  type FlowNode,
+} from '@/core/model';
 import {
   CONNECTABLE_NODE_TYPES,
   validateConnection,
@@ -42,10 +48,62 @@ function clientPoint(event: MouseEvent | TouchEvent): { x: number; y: number } {
   return { x: touch?.clientX ?? 0, y: touch?.clientY ?? 0 };
 }
 
+function isDescendantNode(
+  doc: FlowDocument,
+  candidateId: string,
+  ancestorId: string,
+): boolean {
+  let current = doc.nodes.find((node) => node.id === candidateId)?.parentId;
+  const seen = new Set<string>();
+  while (current && !seen.has(current)) {
+    if (current === ancestorId) return true;
+    seen.add(current);
+    current = doc.nodes.find((node) => node.id === current)?.parentId;
+  }
+  return false;
+}
+
+function depthOf(doc: FlowDocument, node: FlowNode): number {
+  let depth = 0;
+  let parentId = node.parentId;
+  const seen = new Set<string>();
+  while (parentId && !seen.has(parentId)) {
+    seen.add(parentId);
+    depth += 1;
+    parentId = doc.nodes.find((item) => item.id === parentId)?.parentId;
+  }
+  return depth;
+}
+
+function collapsedNodeIds(doc: FlowDocument): Set<string> {
+  const byId = new Map(doc.nodes.map((node) => [node.id, node]));
+  const hidden = new Set<string>();
+
+  for (const node of doc.nodes) {
+    let parentId = node.parentId;
+    const seen = new Set<string>();
+    while (parentId && !seen.has(parentId)) {
+      seen.add(parentId);
+      const parent = byId.get(parentId);
+      if (parent?.data.ui?.collapsed) {
+        hidden.add(node.id);
+        break;
+      }
+      parentId = parent?.parentId;
+    }
+  }
+
+  return hidden;
+}
+
 export function Flow() {
   const actorRef = useEditorActorRef();
   const doc = useEditorSelector((snapshot) => snapshot.context.doc);
   const hydrated = useEditorSelector((snapshot) => snapshot.context.hydrated);
+  const layoutRev = useEditorSelector(
+    (snapshot) => snapshot.context.layoutRev,
+  );
+  const { fitView, getIntersectingNodes } = useReactFlow<FlowNode, FlowEdge>();
   const [pendingConnection, setPendingConnection] =
     useState<PendingConnection | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -83,6 +141,24 @@ export function Flow() {
     const timer = window.setTimeout(() => setFeedback(null), 3500);
     return () => window.clearTimeout(timer);
   }, [feedback]);
+
+  useEffect(() => {
+    if (layoutRev === 0) return;
+    const frame = window.requestAnimationFrame(() => {
+      fitView({ padding: 0.2, duration: 250 });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [fitView, layoutRev]);
+
+  const visible = useMemo(() => {
+    const hidden = collapsedNodeIds(doc);
+    return {
+      nodes: doc.nodes.filter((node) => !hidden.has(node.id)),
+      edges: doc.edges.filter(
+        (edge) => !hidden.has(edge.source) && !hidden.has(edge.target),
+      ),
+    };
+  }, [doc]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -132,8 +208,8 @@ export function Flow() {
     <div className="flex h-screen w-screen overflow-hidden bg-background">
       <div className="relative min-w-0 flex-1">
         <ReactFlow
-          nodes={doc.nodes}
-          edges={doc.edges}
+          nodes={visible.nodes}
+          edges={visible.edges}
           nodeTypes={nodeTypes}
           edgeTypes={edgeTypes}
           isValidConnection={(connection) =>
@@ -154,6 +230,27 @@ export function Flow() {
           onConnect={(connection) =>
             actorRef.send({ type: 'CONNECT', connection })
           }
+          onNodeDragStop={(_, node) => {
+            const candidates = getIntersectingNodes(node, true)
+              .filter(
+                (candidate) =>
+                  candidate.type === 'subflow' &&
+                  candidate.id !== node.id &&
+                  !isDescendantNode(doc, candidate.id, node.id),
+              )
+              .sort((a, b) => depthOf(doc, b) - depthOf(doc, a));
+            const target = candidates[0];
+            const targetParentId = target?.id ?? null;
+            if ((node.parentId ?? null) === targetParentId) return;
+            if (!targetParentId && !node.parentId) return;
+
+            actorRef.send({
+              type: 'NODE_REPARENT',
+              nodeId: node.id,
+              targetParentId,
+              position: node.position,
+            });
+          }}
           onConnectEnd={(event, state) => {
             const fromNode = state.fromNode;
             const fromHandle = state.fromHandle;

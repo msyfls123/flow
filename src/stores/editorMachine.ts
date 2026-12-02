@@ -21,6 +21,7 @@ import {
   type FlowNodeData,
   type FlowNodeType,
 } from '@/core/model';
+import { layoutFlow } from '@/core/layout';
 import { demoFlowRepository } from '@/core/persistence';
 import { validateConnection } from '@/core/validation';
 import type { PersistenceEvent } from '@/stores/persistenceActor';
@@ -39,6 +40,7 @@ export interface EditorContext {
   future: FlowDocument[];
   historyKey?: string;
   historyAt: number;
+  layoutRev: number;
 }
 
 interface Position {
@@ -48,11 +50,19 @@ interface Position {
 
 const HISTORY_LIMIT = 100;
 const HISTORY_COALESCE_MS = 300;
+const SUBFLOW_WIDTH = 320;
+const SUBFLOW_HEIGHT = 240;
+const SUBFLOW_HEADER = 56;
+const SUBFLOW_PADDING = 24;
 
 function isPersistentNodeChange(changes: NodeChange<FlowNode>[]): boolean {
-  return changes.some(
-    (change) => change.type !== 'select' && change.type !== 'dimensions',
-  );
+  return changes.some((change) => {
+    if (change.type === 'select') return false;
+    if (change.type === 'dimensions') {
+      return change.setAttributes === true || change.setAttributes === 'width' || change.setAttributes === 'height';
+    }
+    return true;
+  });
 }
 
 function isPersistentEdgeChange(changes: EdgeChange<FlowEdge>[]): boolean {
@@ -155,22 +165,66 @@ function createEdge(
   };
 }
 
+interface NodeBundle {
+  node: FlowNode;
+  extraNodes: FlowNode[];
+  extraEdges: FlowEdge[];
+}
+
+function createNodeBundle(
+  nodeType: FlowNodeType,
+  position: Position,
+): NodeBundle {
+  const node = createNode(nodeType, position);
+  if (nodeType !== 'subflow') {
+    return { node, extraNodes: [], extraEdges: [] };
+  }
+
+  node.width = Math.max(node.width ?? 0, SUBFLOW_WIDTH);
+  node.height = Math.max(node.height ?? 0, SUBFLOW_HEIGHT);
+
+  const start: FlowNode = {
+    ...createNode('start', {
+      x: SUBFLOW_PADDING,
+      y: SUBFLOW_HEADER,
+    }),
+    parentId: node.id,
+    selected: false,
+  };
+  const end: FlowNode = {
+    ...createNode('end', {
+      x: SUBFLOW_PADDING,
+      y: SUBFLOW_HEIGHT - 72,
+    }),
+    parentId: node.id,
+    selected: false,
+  };
+
+  return {
+    node,
+    extraNodes: [start, end],
+    extraEdges: [createEdge(start.id, end.id, 'out', 'in')],
+  };
+}
+
 function addNodeToDocument(
   doc: FlowDocument,
   nodeType: FlowNodeType,
   position: Position,
 ): { doc: FlowDocument; node: FlowNode } {
-  const node = createNode(nodeType, position);
+  const bundle = createNodeBundle(nodeType, position);
   return {
-    node,
+    node: bundle.node,
     doc: {
       ...doc,
       nodes: [
         ...doc.nodes.map((existing) =>
           existing.selected ? { ...existing, selected: false } : existing,
         ),
-        node,
+        bundle.node,
+        ...bundle.extraNodes,
       ],
+      edges: [...doc.edges, ...bundle.extraEdges],
     },
   };
 }
@@ -185,28 +239,30 @@ function addConnectedNode(
   const source = doc.nodes.find((node) => node.id === sourceId);
   if (!source) return null;
 
-  const node = createNode(nodeType, position);
+  const bundle = createNodeBundle(nodeType, position);
   const provisional: FlowDocument = {
     ...doc,
     nodes: [
       ...doc.nodes.map((existing) =>
         existing.selected ? { ...existing, selected: false } : existing,
       ),
-      node,
+      bundle.node,
+      ...bundle.extraNodes,
     ],
+    edges: [...doc.edges, ...bundle.extraEdges],
   };
 
   const validation = validateConnection(provisional, {
     source: sourceId,
-    target: node.id,
+    target: bundle.node.id,
     sourceHandle,
     targetHandle: 'in',
   });
   if (!validation.ok) return null;
 
-  const edge = createEdge(sourceId, node.id, sourceHandle, 'in');
+  const edge = createEdge(sourceId, bundle.node.id, sourceHandle, 'in');
   return {
-    node,
+    node: bundle.node,
     edge,
     doc: { ...provisional, edges: addEdge(edge, provisional.edges) },
   };
@@ -250,11 +306,35 @@ function updateEdgeInDocument(
   };
 }
 
+function expandIdsWithDescendants(
+  doc: FlowDocument,
+  ids: Iterable<string>,
+): Set<string> {
+  const expanded = new Set(ids);
+  let changed = true;
+
+  while (changed) {
+    changed = false;
+    for (const node of doc.nodes) {
+      if (
+        node.parentId &&
+        expanded.has(node.parentId) &&
+        !expanded.has(node.id)
+      ) {
+        expanded.add(node.id);
+        changed = true;
+      }
+    }
+  }
+
+  return expanded;
+}
+
 function removeNodesFromDocument(
   doc: FlowDocument,
   ids: Iterable<string>,
 ): FlowDocument {
-  const removed = new Set(ids);
+  const removed = expandIdsWithDescendants(doc, ids);
   return {
     ...doc,
     nodes: doc.nodes.filter((node) => !removed.has(node.id)),
@@ -272,17 +352,240 @@ function removeEdgeFromDocument(doc: FlowDocument, id: string): FlowDocument {
 }
 
 function removeSelectionFromDocument(doc: FlowDocument): FlowDocument {
-  const nodeIds = new Set(
-    doc.nodes.filter((node) => node.selected).map((node) => node.id),
-  );
+  const selectedNodeIds = doc.nodes
+    .filter((node) => node.selected)
+    .map((node) => node.id);
+  const nodeIds = expandIdsWithDescendants(doc, selectedNodeIds);
   return {
     ...doc,
-    nodes: doc.nodes.filter((node) => !node.selected),
+    nodes: doc.nodes.filter((node) => !nodeIds.has(node.id)),
     edges: doc.edges.filter(
       (edge) =>
         !edge.selected &&
         !nodeIds.has(edge.source) &&
         !nodeIds.has(edge.target),
+    ),
+  };
+}
+
+function estimatedSize(node: FlowNode): { width: number; height: number } {
+  if (node.width != null && node.height != null) {
+    return { width: node.width, height: node.height };
+  }
+  if (node.measured?.width != null && node.measured.height != null) {
+    return { width: node.measured.width, height: node.measured.height };
+  }
+  switch (node.type) {
+    case 'start':
+    case 'end':
+      return { width: 140, height: 64 };
+    case 'task':
+      return { width: 190, height: 72 };
+    case 'subflow':
+      return { width: SUBFLOW_WIDTH, height: SUBFLOW_HEIGHT };
+    default:
+      return { width: 150, height: 96 };
+  }
+}
+
+function absolutePosition(doc: FlowDocument, node: FlowNode): Position {
+  let x = node.position.x;
+  let y = node.position.y;
+  let parentId = node.parentId;
+  const seen = new Set<string>();
+
+  while (parentId && !seen.has(parentId)) {
+    seen.add(parentId);
+    const parent = doc.nodes.find((item) => item.id === parentId);
+    if (!parent) break;
+    x += parent.position.x;
+    y += parent.position.y;
+    parentId = parent.parentId;
+  }
+
+  return { x, y };
+}
+
+function isDescendant(
+  doc: FlowDocument,
+  candidateId: string,
+  ancestorId: string,
+): boolean {
+  let current = doc.nodes.find((node) => node.id === candidateId)?.parentId;
+  const seen = new Set<string>();
+
+  while (current && !seen.has(current)) {
+    if (current === ancestorId) return true;
+    seen.add(current);
+    current = doc.nodes.find((node) => node.id === current)?.parentId;
+  }
+
+  return false;
+}
+
+function ensureParentSize(
+  nodes: FlowNode[],
+  parentId: string,
+): FlowNode[] {
+  const parent = nodes.find((node) => node.id === parentId);
+  if (!parent) return nodes;
+
+  const children = nodes.filter((node) => node.parentId === parentId);
+  if (children.length === 0) return nodes;
+
+  let maxRight = 0;
+  let maxBottom = 0;
+  for (const child of children) {
+    const size = estimatedSize(child);
+    maxRight = Math.max(maxRight, child.position.x + size.width);
+    maxBottom = Math.max(maxBottom, child.position.y + size.height);
+  }
+
+  const width = Math.max(
+    parent.width ?? 0,
+    SUBFLOW_WIDTH,
+    maxRight + SUBFLOW_PADDING,
+  );
+  const height = Math.max(
+    parent.height ?? 0,
+    SUBFLOW_HEIGHT,
+    maxBottom + SUBFLOW_PADDING,
+  );
+
+  return nodes.map((node) =>
+    node.id === parentId ? { ...node, width, height } : node,
+  );
+}
+
+function reparentNode(
+  doc: FlowDocument,
+  nodeId: string,
+  targetParentId: string | null,
+  position?: Position,
+): FlowDocument | null {
+  const original = doc.nodes.find((item) => item.id === nodeId);
+  if (!original) return null;
+
+  const baseDoc = position
+    ? {
+        ...doc,
+        nodes: doc.nodes.map((item) =>
+          item.id === nodeId ? { ...item, position } : item,
+        ),
+      }
+    : doc;
+  const node = baseDoc.nodes.find((item) => item.id === nodeId);
+  if (!node) return null;
+
+  if (targetParentId) {
+    const target = baseDoc.nodes.find((item) => item.id === targetParentId);
+    if (
+      !target ||
+      target.type !== 'subflow' ||
+      target.id === node.id ||
+      isDescendant(baseDoc, target.id, node.id) ||
+      node.parentId === target.id
+    ) {
+      return null;
+    }
+
+    const absolute = absolutePosition(baseDoc, node);
+    const parentAbsolute = absolutePosition(baseDoc, target);
+    let nodes = baseDoc.nodes.map((item) =>
+      item.id === node.id
+        ? {
+            ...item,
+            parentId: target.id,
+            position: {
+              x: absolute.x - parentAbsolute.x,
+              y: absolute.y - parentAbsolute.y,
+            },
+            extent: undefined,
+            expandParent: undefined,
+          }
+        : item,
+    );
+    nodes = ensureParentSize(nodes, target.id);
+    return { ...doc, nodes };
+  }
+
+  if (!node.parentId) return null;
+
+  const parent = baseDoc.nodes.find((item) => item.id === node.parentId);
+  const nextParentId = parent?.parentId;
+  const nextParent = nextParentId
+    ? baseDoc.nodes.find((item) => item.id === nextParentId)
+    : undefined;
+  const absolute = absolutePosition(baseDoc, node);
+  const parentAbsolute = nextParent
+    ? absolutePosition(baseDoc, nextParent)
+    : { x: 0, y: 0 };
+
+  return {
+    ...baseDoc,
+    nodes: baseDoc.nodes.map((item) =>
+      item.id === node.id
+        ? {
+            ...item,
+            parentId: nextParentId,
+            position: {
+              x: absolute.x - parentAbsolute.x,
+              y: absolute.y - parentAbsolute.y,
+            },
+            extent: undefined,
+            expandParent: undefined,
+          }
+        : item,
+    ),
+  };
+}
+
+function ungroupSubflow(
+  doc: FlowDocument,
+  subflowId: string,
+): FlowDocument | null {
+  const subflow = doc.nodes.find((item) => item.id === subflowId);
+  if (!subflow || subflow.type !== 'subflow') return null;
+
+  const parentAbsolute = subflow.parentId
+    ? absolutePosition(
+        doc,
+        doc.nodes.find((item) => item.id === subflow.parentId) ?? subflow,
+      )
+    : { x: 0, y: 0 };
+  const subflowAbsolute = absolutePosition(doc, subflow);
+  const children = doc.nodes.filter((node) => node.parentId === subflow.id);
+  const internalIds = new Set(
+    children
+      .filter((node) => node.type === 'start' || node.type === 'end')
+      .map((node) => node.id),
+  );
+  const removedIds = new Set([subflow.id, ...internalIds]);
+
+  return {
+    ...doc,
+    nodes: doc.nodes
+      .filter((node) => !removedIds.has(node.id))
+      .map((node) => {
+        if (node.parentId !== subflow.id) return node;
+        const absolute = {
+          x: subflowAbsolute.x + node.position.x,
+          y: subflowAbsolute.y + node.position.y,
+        };
+        return {
+          ...node,
+          parentId: subflow.parentId,
+          position: {
+            x: absolute.x - parentAbsolute.x,
+            y: absolute.y - parentAbsolute.y,
+          },
+          extent: undefined,
+          expandParent: undefined,
+        };
+      }),
+    edges: doc.edges.filter(
+      (edge) =>
+        !removedIds.has(edge.source) && !removedIds.has(edge.target),
     ),
   };
 }
@@ -356,6 +659,13 @@ export const editorMachine = setup({
       REMOVE_SELECTED: types<{}>(),
       TITLE_SET: types<{ title: string }>(),
       FLOW_RESET: types<{}>(),
+      FLOW_LAYOUT: types<{}>(),
+      NODE_REPARENT: types<{
+        nodeId: string;
+        targetParentId: string | null;
+        position?: Position;
+      }>(),
+      UNGROUP_SUBFLOW: types<{ id: string }>(),
       UNDO: types<{}>(),
       REDO: types<{}>(),
       FLUSH_SAVE: types<{}>(),
@@ -377,6 +687,7 @@ export const editorMachine = setup({
     past: [],
     future: [],
     historyAt: 0,
+    layoutRev: 0,
   },
   invoke: {
     id: 'persistence',
@@ -398,6 +709,7 @@ export const editorMachine = setup({
             future: [],
             historyKey: undefined,
             historyAt: 0,
+            layoutRev: 0,
           },
         }),
         HYDRATE_ERROR: ({ event }) => ({
@@ -409,6 +721,7 @@ export const editorMachine = setup({
             past: [],
             future: [],
             historyAt: 0,
+            layoutRev: 0,
           },
         }),
       },
@@ -617,6 +930,48 @@ export const editorMachine = setup({
           schedulePersistenceSave(enq, doc);
           return {
             context: commitPatch(context, doc, `reset:${Date.now()}`),
+          };
+        },
+
+        FLOW_LAYOUT: ({ context }, enq) => {
+          const doc = layoutFlow(context.doc);
+          schedulePersistenceSave(enq, doc);
+          return {
+            context: {
+              ...commitPatch(context, doc, `layout:${Date.now()}`),
+              layoutRev: context.layoutRev + 1,
+            },
+          };
+        },
+
+        NODE_REPARENT: ({ context, event }, enq) => {
+          const doc = reparentNode(
+            context.doc,
+            event.nodeId,
+            event.targetParentId,
+            event.position,
+          );
+          if (!doc) return;
+          schedulePersistenceSave(enq, doc);
+          return {
+            context: commitPatch(
+              context,
+              doc,
+              `reparent:${event.nodeId}:${event.targetParentId ?? 'root'}`,
+            ),
+          };
+        },
+
+        UNGROUP_SUBFLOW: ({ context, event }, enq) => {
+          const doc = ungroupSubflow(context.doc, event.id);
+          if (!doc) return;
+          schedulePersistenceSave(enq, doc);
+          return {
+            context: commitPatch(
+              context,
+              doc,
+              `ungroup:${event.id}`,
+            ),
           };
         },
 

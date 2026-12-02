@@ -666,6 +666,8 @@ flowchart TB
 - **移出容器**：拖动到容器外并松手；坐标转换为父级坐标；若容器内不再有节点，保留空容器或提示删除。
 - **框选建组**：选中多个同级节点 →「创建子流程」；自动生成内部 `start` / `end`，原节点移入，外部入边改接子流程 `in`，外部出边改接子流程 `out`。
 - **解组**：子流程节点菜单「解组」；子节点提升到父级并保持绝对位置，内部 `start` / `end` 删除，外部边重连。
+
+> M2 已实现：子流程创建（含内部 `start` / `end`）、拖入/拖出、折叠、解组、`d3.hierarchy` 自动布局。框选建组、拖到普通节点自动转换为 subflow、外部边自动重连延后到 M3 前后实现。
 - **折叠**：`ui.collapsed = true` 时隐藏后代节点与内部边，只显示摘要（节点数、运行状态）；编译不受影响。
 - **父节点尺寸**：选中子流程时显示 `NodeResizer`；子节点超出时自动 `expandParent` 扩展父节点。
 - **阻止非法嵌套**：父子链成环、跨层级拖动、把 `start`/`end` 拖入另一个流程等操作必须被拒绝并提示。
@@ -687,12 +689,14 @@ flowchart TB
   2. **计算 rank**：在当前流程层级内用 Kahn 拓扑排序求最长路径 rank；遇到环时断开回边，被断开的边只参与渲染，不进入布局树。
   3. **选择主父节点**：每个非根节点只保留一个主父边，优先选择 rank 最小的前驱；平级时按边 `priority`、`edge.id`、源节点 ID 排序。其余入边作为 cross edge，不进入布局树。
   4. **构建层级**：由虚拟根 → `start` → 主父链构造 `LayoutNode` 树，调用 `d3.hierarchy()`。
-  5. **计算坐标**：`d3.tree().nodeSize([slotWidth, rankGap]).separation(...)`。先按该层最大节点宽度计算统一 `slotWidth`，再按层做一次宽度感知的 sweep，用节点半宽 + `nodeGap` 修正横向位置，避免不同宽度节点重叠。
+  5. **计算坐标**：`d3.tree().nodeSize([1, 1]).separation(...)`，`separation` 返回「两个节点各自半径 + `nodeGap`」，即按**节点自身实测尺寸**而非层内最大尺寸计算间距。深度方向不用 `d3.tree` 的 unit depth，而是按每层最大交叉轴尺寸累加 offset（`Σ 层高 + rankGap`），避免大 subflow 把整层兄弟间距撑大。
+  - 节点尺寸优先取 `node.width/height`，其次 `node.measured`（React Flow 上报的真实 DOM 尺寸），最后回退到按类型定义的默认值（`start/end` 64、`task` 72、逻辑节点 96、`subflow` 320×240）。逻辑节点默认高度需覆盖 true/false 分支 footer，否则会出现与下游节点重叠。
   6. **处理合并与交叉**：cross edge 不参与重叠消解，允许交叉；如需更整洁，可对同一 rank 的 merge 节点做一次横向平移后处理。
   7. **连通分量**：多个连通分量分别布局后装箱排列，分量间留 `componentGap`。
 - 确定性：主父选择、子节点顺序均使用稳定的 `priority → edge.id → node.id` 排序，保证同一份文档得到相同布局。
 - 手动布局优先：只有用户显式点击「自动布局」或开启「新建节点后自动布局」时才重排；手动拖拽的位置始终持久化。
-- 布局在 Web Worker 中执行；完成后一次性提交节点位置，避免大量中间状态。
+- M2 先在主线程同步执行并一次性提交节点位置；M7 再迁移到 Web Worker，避免大图阻塞 UI。
+- 布局回归测试固化在 `src/core/layout/d3Hierarchy.test.ts`：逻辑节点与下游节点间距 ≥ `rankGap`、大 subflow 不撑大兄弟间距、嵌套子节点不越出父容器；由 `pnpm test`（Vitest）执行。
 - 动画可关闭，遵循 `prefers-reduced-motion`。
 - 取舍：`d3.hierarchy` 擅长树形分层，速度快、依赖小；对复杂 DAG 的跨边不做正交路由，边可能交叉。若后续需要更强的层次布局或边路由，应新增独立能力，而不是替换领域模型。
 
@@ -706,13 +710,19 @@ interface LayoutNode {
   children?: LayoutNode[];
 }
 
+const siblingSize = (n: LayoutNode) => (direction === 'LR' ? n.height : n.width);
+
 const root = hierarchy<LayoutNode>(layoutTree);
 const points = tree<LayoutNode>()
-  .nodeSize([slotWidth, rankGap])
-  .separation((a, b) => (a.parent === b.parent ? 1 : 1.15))(root);
+  .nodeSize([1, 1])
+  .separation((a, b) => {
+    const gap = a.parent === b.parent ? nodeGap : nodeGap * 1.15;
+    return siblingSize(a.data) / 2 + siblingSize(b.data) / 2 + gap;
+  })(root);
 
-// TB: { x: point.x, y: point.y }
-// LR: { x: point.y, y: point.x }
+// 深度方向：按每层最大交叉轴尺寸 + rankGap 累加得到 offset
+// TB: { x: point.x, y: depthOffset(depth) }
+// LR: { x: depthOffset(depth), y: point.x }
 ```
 
 ### 6.7 撤销 / 重做与剪贴板
@@ -2091,7 +2101,6 @@ src/
         data.ts
     layout/
       d3Hierarchy.ts
-      layoutTree.ts
     persistence/
       repository.ts
       local.ts

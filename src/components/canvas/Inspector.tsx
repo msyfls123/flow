@@ -1,4 +1,4 @@
-import { Trash2 } from 'lucide-react';
+import { Trash2, Ungroup } from 'lucide-react';
 import {
   getHandles,
   NODE_TYPE_LABELS,
@@ -45,16 +45,32 @@ function NodeInspector({ node }: { node: FlowNode }) {
             </div>
             <div className="text-sm font-semibold">节点</div>
           </div>
-          <button
-            type="button"
-            aria-label="删除节点"
-            className="rounded border border-destructive/40 px-2 py-1 text-[11px] text-destructive hover:bg-destructive/10"
-            onClick={() =>
-              actorRef.send({ type: 'NODES_REMOVE', ids: [node.id] })
-            }
-          >
-            删除
-          </button>
+          <div className="flex items-center gap-1">
+            {node.type === 'subflow' && (
+              <button
+                type="button"
+                aria-label="解组子流程"
+                title="解组子流程"
+                className="rounded border border-border p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+                onClick={() =>
+                  actorRef.send({ type: 'UNGROUP_SUBFLOW', id: node.id })
+                }
+              >
+                <Ungroup className="size-3.5" />
+              </button>
+            )}
+            <button
+              type="button"
+              aria-label="删除节点"
+              title="删除节点"
+              className="rounded border border-destructive/40 p-1.5 text-destructive hover:bg-destructive/10"
+              onClick={() =>
+                actorRef.send({ type: 'NODES_REMOVE', ids: [node.id] })
+              }
+            >
+              <Trash2 className="size-3.5" />
+            </button>
+          </div>
         </div>
         <div className="mt-1 break-all font-mono text-[10px] text-muted-foreground">
           {node.id}
@@ -196,10 +212,11 @@ function EdgeInspector({ edge }: { edge: FlowEdge }) {
         <button
           type="button"
           aria-label="删除连线"
-          className="rounded border border-destructive/40 px-2 py-1 text-[11px] text-destructive hover:bg-destructive/10"
+          title="删除连线"
+          className="rounded border border-destructive/40 p-1.5 text-destructive hover:bg-destructive/10"
           onClick={() => actorRef.send({ type: 'EDGE_REMOVE', id: edge.id })}
         >
-          删除
+          <Trash2 className="size-3.5" />
         </button>
       </div>
 
@@ -298,10 +315,12 @@ export function Inspector() {
             </div>
             <button
               type="button"
-              className="rounded border border-destructive/40 px-2 py-1 text-[11px] text-destructive hover:bg-destructive/10"
+              aria-label="删除选中"
+              title="删除选中"
+              className="rounded border border-destructive/40 p-1.5 text-destructive hover:bg-destructive/10"
               onClick={() => actorRef.send({ type: 'REMOVE_SELECTED' })}
             >
-              删除选中
+              <Trash2 className="size-3.5" />
             </button>
           </div>
         ) : (

@@ -1,4 +1,12 @@
 import { useReactFlow } from '@xyflow/react';
+import {
+  LayoutTemplate,
+  Redo2,
+  RotateCcw,
+  Save,
+  Trash2,
+  Undo2,
+} from 'lucide-react';
 import type { FlowNodeType } from '@/core/model';
 import { useEditorActorRef, useEditorSelector } from '@/stores';
 import { cn } from '@/lib/utils';
@@ -6,12 +14,16 @@ import { cn } from '@/lib/utils';
 const ADDABLE_NODES: Array<{ type: FlowNodeType; label: string }> = [
   { type: 'start', label: '开始' },
   { type: 'task', label: '任务' },
+  { type: 'subflow', label: '子流程' },
   { type: 'end', label: '结束' },
   { type: 'logic-and', label: 'AND' },
   { type: 'logic-or', label: 'OR' },
   { type: 'logic-xor', label: 'XOR' },
   { type: 'logic-not', label: 'NOT' },
 ];
+
+const iconButtonClass =
+  'flex size-7 items-center justify-center rounded border border-border bg-background text-muted-foreground hover:bg-muted hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40';
 
 function formatTime(timestamp?: number): string {
   if (!timestamp) return '';
@@ -86,21 +98,23 @@ export function EditorToolbar() {
 
       <button
         type="button"
-        className="rounded border border-border bg-background px-2 py-1 text-[11px] hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
+        className={iconButtonClass}
         disabled={!canUndo}
+        aria-label="撤销"
         title="撤销 (Ctrl/Cmd+Z)"
         onClick={() => actorRef.send({ type: 'UNDO' })}
       >
-        撤销
+        <Undo2 className="size-3.5" />
       </button>
       <button
         type="button"
-        className="rounded border border-border bg-background px-2 py-1 text-[11px] hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
+        className={iconButtonClass}
         disabled={!canRedo}
+        aria-label="重做"
         title="重做 (Ctrl/Cmd+Shift+Z)"
         onClick={() => actorRef.send({ type: 'REDO' })}
       >
-        重做
+        <Redo2 className="size-3.5" />
       </button>
 
       <span className="h-5 w-px bg-border" />
@@ -128,31 +142,47 @@ export function EditorToolbar() {
 
       <button
         type="button"
-        className="rounded border border-border bg-background px-2 py-1 text-[11px] hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
+        className={iconButtonClass}
+        aria-label="自动布局"
+        title="使用 d3.hierarchy 自动布局"
+        onClick={() => actorRef.send({ type: 'FLOW_LAYOUT' })}
+      >
+        <LayoutTemplate className="size-3.5" />
+      </button>
+
+      <button
+        type="button"
+        className={iconButtonClass}
         disabled={selectedCount === 0}
+        aria-label="删除选中"
+        title="删除选中"
         onClick={() => actorRef.send({ type: 'REMOVE_SELECTED' })}
       >
-        删除选中
+        <Trash2 className="size-3.5" />
       </button>
 
       <button
         type="button"
-        className="rounded border border-border bg-background px-2 py-1 text-[11px] hover:bg-muted"
+        className={iconButtonClass}
+        aria-label="立即保存"
+        title="立即保存 (Ctrl/Cmd+S)"
         onClick={() => actorRef.send({ type: 'FLUSH_SAVE' })}
       >
-        立即保存
+        <Save className="size-3.5" />
       </button>
 
       <button
         type="button"
-        className="rounded border border-destructive/40 bg-background px-2 py-1 text-[11px] text-destructive hover:bg-destructive/10"
+        className="flex size-7 items-center justify-center rounded border border-destructive/40 bg-background text-destructive hover:bg-destructive/10"
+        aria-label="重置流程"
+        title="重置流程"
         onClick={() => {
           if (window.confirm('重置为初始流程？当前画布内容会被替换。')) {
             actorRef.send({ type: 'FLOW_RESET' });
           }
         }}
       >
-        重置
+        <RotateCcw className="size-3.5" />
       </button>
 
       <span className="h-5 w-px bg-border" />
