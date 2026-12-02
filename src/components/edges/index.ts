@@ -1,6 +1,6 @@
 import type { EdgeTypes } from '@xyflow/react';
-import { CustomEdgeComponent } from './CustomEdge';
+import { CustomEdge } from './CustomEdge';
 
 export const edgeTypes = {
-  custom: CustomEdgeComponent,
-} satisfies EdgeTypes;
+  custom: CustomEdge,
+} as EdgeTypes satisfies EdgeTypes;

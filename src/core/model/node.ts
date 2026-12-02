@@ -1,0 +1,85 @@
+import type { Node } from '@xyflow/react';
+import type { PortSpec } from './port';
+
+export type FlowNodeType =
+  | 'start'
+  | 'end'
+  | 'task'
+  | 'subflow'
+  | 'logic-and'
+  | 'logic-or'
+  | 'logic-xor'
+  | 'logic-not';
+
+export type ActionType =
+  | 'ai.complete'
+  | 'ai.classify'
+  | 'r2.putObject'
+  | 'r2.getObject'
+  | 'email.send'
+  | 'http.request'
+  | 'data.set'
+  | 'data.template'
+  | 'data.validate'
+  | (string & {});
+
+export interface ActionStep {
+  id: string;
+  type: ActionType;
+  config: Record<string, unknown>;
+  assignTo?: string;
+  when?: string;
+}
+
+export interface RetryPolicy {
+  maxAttempts: number;
+  backoffMs: number;
+  factor?: number;
+}
+
+export interface WaitEvent {
+  name: string;
+  label?: string;
+  assignTo?: string;
+}
+
+export type WaitSpec =
+  | { kind: 'event'; events: WaitEvent[]; timeoutMs?: number }
+  | { kind: 'human'; prompt: string; assignee?: string; events: WaitEvent[]; timeoutMs?: number }
+  | { kind: 'delay'; durationMs: number };
+
+export type NodeExecution =
+  | { kind: 'instant'; steps?: ActionStep[] }
+  | { kind: 'invoke'; steps?: ActionStep[]; invoke: ActionStep; retry?: RetryPolicy }
+  | { kind: 'wait'; steps?: ActionStep[]; wait: WaitSpec }
+  | { kind: 'final'; outcome: 'success' | 'failure' };
+
+export interface GateConfig {
+  /** JSONata boolean expressions evaluated against { vars, meta }. */
+  operands: string[];
+}
+
+export interface MachineOverrides {
+  entry?: string[];
+  exit?: string[];
+  meta?: Record<string, unknown>;
+  tags?: string[];
+}
+
+export interface NodeUi {
+  color?: string;
+  collapsed?: boolean;
+  note?: string;
+}
+
+export type FlowNodeData = {
+  label: string;
+  description?: string;
+  execution?: NodeExecution;
+  gate?: GateConfig;
+  outputs?: PortSpec[];
+  machine?: MachineOverrides;
+  ui?: NodeUi;
+} & Record<string, unknown>;
+
+export type FlowNode = Node<FlowNodeData, FlowNodeType>;

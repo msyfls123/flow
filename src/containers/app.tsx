@@ -1,10 +1,13 @@
-import { Flow } from "@/containers/Flow";
-import { ReactFlowProvider } from "@xyflow/react";
+import { ReactFlowProvider } from '@xyflow/react';
+import { Flow } from '@/containers/Flow';
+import { EditorProvider } from '@/stores';
 
-export  function App() {
+export function App() {
   return (
-    <ReactFlowProvider>
-      <Flow />
-    </ReactFlowProvider>
+    <EditorProvider>
+      <ReactFlowProvider>
+        <Flow />
+      </ReactFlowProvider>
+    </EditorProvider>
   );
 }

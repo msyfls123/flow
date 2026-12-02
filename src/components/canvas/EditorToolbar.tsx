@@ -1,0 +1,153 @@
+import { useReactFlow } from '@xyflow/react';
+import type { FlowNodeType } from '@/core/model';
+import { useEditorActorRef, useEditorSelector } from '@/stores';
+import { cn } from '@/lib/utils';
+
+const ADDABLE_NODES: Array<{ type: FlowNodeType; label: string }> = [
+  { type: 'start', label: '开始' },
+  { type: 'task', label: '任务' },
+  { type: 'end', label: '结束' },
+  { type: 'logic-and', label: 'AND' },
+  { type: 'logic-or', label: 'OR' },
+  { type: 'logic-xor', label: 'XOR' },
+  { type: 'logic-not', label: 'NOT' },
+];
+
+function formatTime(timestamp?: number): string {
+  if (!timestamp) return '';
+  return new Date(timestamp).toLocaleTimeString('zh-CN', {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  });
+}
+
+export function EditorToolbar() {
+  const actorRef = useEditorActorRef();
+  const title = useEditorSelector((snapshot) => snapshot.context.doc.meta.title);
+  const saveStatus = useEditorSelector(
+    (snapshot) => snapshot.context.saveStatus,
+  );
+  const lastSavedAt = useEditorSelector(
+    (snapshot) => snapshot.context.lastSavedAt,
+  );
+  const error = useEditorSelector((snapshot) => snapshot.context.error);
+  const selectedCount = useEditorSelector(
+    (snapshot) =>
+      snapshot.context.doc.nodes.filter((node) => node.selected).length +
+      snapshot.context.doc.edges.filter((edge) => edge.selected).length,
+  );
+  const nodeCount = useEditorSelector(
+    (snapshot) => snapshot.context.doc.nodes.length,
+  );
+  const { screenToFlowPosition } = useReactFlow();
+
+  const addNode = (type: FlowNodeType) => {
+    const center = screenToFlowPosition({
+      x: window.innerWidth / 2,
+      y: window.innerHeight / 2,
+    });
+    const offset = (nodeCount % 5) * 24;
+    actorRef.send({
+      type: 'NODE_ADD',
+      nodeType: type,
+      position: { x: center.x + offset, y: center.y + offset },
+    });
+  };
+
+  const statusText =
+    saveStatus === 'saving'
+      ? '保存中…'
+      : saveStatus === 'saved'
+        ? `已保存 ${formatTime(lastSavedAt)}`
+        : saveStatus === 'error'
+          ? '保存失败'
+          : '未保存';
+
+  return (
+    <div className="flex max-w-[calc(100vw-32px)] flex-wrap items-center gap-2 rounded-lg border bg-card/95 px-2 py-1.5 text-card-foreground shadow-sm backdrop-blur">
+      <input
+        aria-label="流程名称"
+        className="nodrag nopan h-8 w-48 rounded border border-transparent bg-transparent px-2 text-sm font-medium outline-none hover:border-border focus:border-ring"
+        value={title}
+        onChange={(event) =>
+          actorRef.send({ type: 'TITLE_SET', title: event.target.value })
+        }
+        onKeyDown={(event) => event.stopPropagation()}
+      />
+
+      <span className="h-5 w-px bg-border" />
+
+      <span className="text-[11px] text-muted-foreground">
+        {nodeCount} 个节点
+      </span>
+
+      <span className="h-5 w-px bg-border" />
+
+      <div className="flex flex-wrap items-center gap-1">
+        {ADDABLE_NODES.map((node) => (
+          <button
+            key={node.type}
+            type="button"
+            className="rounded border border-border bg-background px-2 py-1 text-[11px] font-medium hover:bg-muted"
+            onClick={() => addNode(node.type)}
+          >
+            + {node.label}
+          </button>
+        ))}
+      </div>
+
+      <span className="h-5 w-px bg-border" />
+
+      <button
+        type="button"
+        className="rounded border border-border bg-background px-2 py-1 text-[11px] hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
+        disabled={selectedCount === 0}
+        onClick={() => actorRef.send({ type: 'REMOVE_SELECTED' })}
+      >
+        删除选中
+      </button>
+
+      <button
+        type="button"
+        className="rounded border border-border bg-background px-2 py-1 text-[11px] hover:bg-muted"
+        onClick={() => actorRef.send({ type: 'FLUSH_SAVE' })}
+      >
+        立即保存
+      </button>
+
+      <button
+        type="button"
+        className="rounded border border-destructive/40 bg-background px-2 py-1 text-[11px] text-destructive hover:bg-destructive/10"
+        onClick={() => {
+          if (window.confirm('重置为初始流程？当前画布内容会被替换。')) {
+            actorRef.send({ type: 'FLOW_RESET' });
+          }
+        }}
+      >
+        重置
+      </button>
+
+      <span className="h-5 w-px bg-border" />
+
+      <span
+        className={cn(
+          'flex items-center gap-1 text-[11px]',
+          saveStatus === 'error' ? 'text-destructive' : 'text-muted-foreground',
+        )}
+        title={error}
+      >
+        <span
+          className={cn(
+            'size-1.5 rounded-full',
+            saveStatus === 'saved' && 'bg-emerald-500',
+            saveStatus === 'saving' && 'bg-amber-500',
+            saveStatus === 'error' && 'bg-destructive',
+            saveStatus === 'idle' && 'bg-muted-foreground',
+          )}
+        />
+        {statusText}
+      </span>
+    </div>
+  );
+}

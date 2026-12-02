@@ -1,85 +1,103 @@
-import { useState, useCallback } from 'react';
+import { useEffect } from 'react';
 import {
-  type OnConnect, type OnEdgesChange, type OnNodesChange, type Node, type Edge,
-  ReactFlow, addEdge,
-  Controls, Background,
-  useReactFlow,
-  Panel,
+  Background,
   ConnectionLineType,
-
+  Controls,
+  MiniMap,
+  Panel,
+  ReactFlow,
 } from '@xyflow/react';
-import { Button } from '@/components/ui/button';
-import { nodeTypes } from '@/components/nodes';
+import { EditorToolbar } from '@/components/canvas/EditorToolbar';
 import { edgeTypes } from '@/components/edges';
+import { nodeTypes } from '@/components/nodes';
+import {
+  loadInitialDocument,
+  useEditorActorRef,
+  useEditorSelector,
+} from '@/stores';
 
-const edgeOptions = {
-  type: 'custom',
-};
-
-const connectionLineStyle = { type: 'custom' };
-
-let nodeId = 0;
-
-const initialNodes = [
-  { id: 'n1', position: { x: 0, y: 0 }, data: { label: 'Node 1' } },
-  { id: 'n2', position: { x: 0, y: 100 }, data: { label: 'Node 2' } },
-  { id: 'or1', position: { x: 0, y: 200 }, type: 'logic-or', data: {} },
-];
-const initialEdges = [{ id: 'n1-n2', source: 'n1', target: 'n2' }];
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : '无法读取本地流程';
+}
 
 export function Flow() {
-  const reactFlowInstance = useReactFlow();
-  // const [nodes, setNodes] = useState<Node[]>(initialNodes);
-  // const [edges, setEdges] = useState<Edge[]>(initialEdges);
+  const actorRef = useEditorActorRef();
+  const doc = useEditorSelector((snapshot) => snapshot.context.doc);
+  const hydrated = useEditorSelector((snapshot) => snapshot.context.hydrated);
 
-  // const onNodesChange: OnNodesChange = useCallback((changes) => setNodes((nodesSnapshot) => changes.applyTo(nodesSnapshot)), []);
-  // const onEdgesChange = useCallback<OnEdgesChange>((changes) => setEdges((edgesSnapshot) => changes.applyTo(edgesSnapshot)), []);
-  // const onConnect = useCallback<OnConnect>((params) => {
-  //   console.log(params)
-  //   setEdges((edgesSnapshot) => {
-  //     console.log({ edgesSnapshot })
-  //     return addEdge({ ...params, type: 'custom' }, edgesSnapshot)
-  //   })
-  // }, []);
+  useEffect(() => {
+    let cancelled = false;
 
-  const onClick = useCallback(() => {
-      const id = `${++nodeId}`;
-      const newNode = {
-        id,
-        position: {
-          x: Math.random() * 500,
-          y: Math.random() * 500,
-        },
-        data: {
-          label: `Node ${id}`,
-        },
-      };
-      reactFlowInstance.addNodes(newNode);
-    }, []);
+    loadInitialDocument()
+      .then((initialDocument) => {
+        if (!cancelled) {
+          actorRef.send({ type: 'HYDRATE', doc: initialDocument });
+        }
+      })
+      .catch((error: unknown) => {
+        if (!cancelled) {
+          actorRef.send({
+            type: 'HYDRATE_ERROR',
+            message: errorMessage(error),
+          });
+        }
+      });
+
+    const flush = () => actorRef.send({ type: 'FLUSH_SAVE' });
+    window.addEventListener('beforeunload', flush);
+
+    return () => {
+      cancelled = true;
+      window.removeEventListener('beforeunload', flush);
+      actorRef.send({ type: 'FLUSH_SAVE' });
+    };
+  }, [actorRef]);
+
+  if (!hydrated) {
+    return (
+      <div className="flex h-screen w-screen items-center justify-center bg-background text-sm text-muted-foreground">
+        正在读取本地流程…
+      </div>
+    );
+  }
 
   return (
-    <div className='w-screen h-screen overflow-hidden'>
+    <div className="h-screen w-screen overflow-hidden bg-background">
       <ReactFlow
-        defaultNodes={initialNodes}
+        nodes={doc.nodes}
+        edges={doc.edges}
         nodeTypes={nodeTypes}
-        defaultEdges={initialEdges}
         edgeTypes={edgeTypes}
-        defaultEdgeOptions={edgeOptions}
-        onConnectStart={(e, node) => console.log(node)}
+        onNodesChange={(changes) =>
+          actorRef.send({
+            type: 'NODES_CHANGE',
+            changes: changes.toArray(),
+          })
+        }
+        onEdgesChange={(changes) =>
+          actorRef.send({
+            type: 'EDGES_CHANGE',
+            changes: changes.toArray(),
+          })
+        }
+        onConnect={(connection) =>
+          actorRef.send({ type: 'CONNECT', connection })
+        }
+        defaultEdgeOptions={{ type: 'custom' }}
         connectionLineType={ConnectionLineType.SmoothStep}
-        // onNodesChange={onNodesChange}
-        // onEdgesChange={onEdgesChange}
-        // onConnect={onConnect}
         fitView
+        snapToGrid
+        snapGrid={[16, 16]}
+        minZoom={0.2}
+        maxZoom={2}
+        deleteKeyCode={['Backspace', 'Delete']}
+        className="bg-muted/20"
       >
-        <Background />
-        <Controls position="bottom-right">
-          <Button>test</Button>
-        </Controls>
-        <Panel position='top-left'>
-          <button onClick={onClick} className="btn-add">
-                  add node
-          </button>
+        <Background gap={16} />
+        <Controls position="bottom-right" />
+        <MiniMap position="bottom-left" pannable zoomable />
+        <Panel position="top-left">
+          <EditorToolbar />
         </Panel>
       </ReactFlow>
     </div>

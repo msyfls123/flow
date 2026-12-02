@@ -11,9 +11,15 @@ importers:
       '@astrojs/cloudflare':
         specifier: ^14.4.9
         version: 14.4.9(@types/node@26.6.11)(astro@7.4.13(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))(esbuild@0.28.2)(jiti@2.7.0)(workerd@1.20261127.1)(wrangler@4.169.1(@types/node@26.6.11))(yaml@2.9.1)
+      '@xstate/react':
+        specifier: 7.0.0-beta.0
+        version: 7.0.0-beta.0(@types/react@19.3.3)(react@19.3.1)(xstate@6.0.0-beta.7)
       astro:
         specifier: ^7.4.13
         version: 7.4.13(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)
+      xstate:
+        specifier: 6.0.0-beta.7
+        version: 6.0.0-beta.7
     devDependencies:
       '@astrojs/react':
         specifier: ^7.1.9
@@ -1548,6 +1554,12 @@ packages:
         optional: true
       oxc-transform-react:
         optional: true
+
+  '@xstate/react@7.0.0-beta.0':
+    resolution: {integrity: sha512-jnJv+FvFm3bRQ4+BGQOpyd2M+JgnN2DfMJSrhErJd5xEp6jJcAwcMO3dA8aL9jAb7iQD0Lij1RPrjpyqdiNnhw==}
+    peerDependencies:
+      react: ^16.8.0 || ^17.0.0 || ^18.0.0 || ^19.0.0
+      xstate: ^6.0.0-beta.0
 
   '@xyflow/react@13.0.3':
     resolution: {integrity: sha512-deKfJUYe1aAMd2j6g/LL+5YRbqIeebOXNfwHhdu6qk4L+h7XRY9UcBgqVSYT8WyXSX+3k6ZGr/hnfx7hLfgUtA==}
@@ -3111,6 +3123,15 @@ packages:
     peerDependencies:
       browserslist: '>= 4.21.0'
 
+  use-isomorphic-layout-effect@1.2.1:
+    resolution: {integrity: sha512-tpZZ+EX0gaghDAiFR37hj5MgY6ZN55kLiPkJsKxBMZ6GZdOSPJXiOzPM984oPYZ5AnehYx5WQp1+ME8I/P/pRA==}
+    peerDependencies:
+      '@types/react': '*'
+      react: ^16.8.0 || ^17.0.0 || ^18.0.0 || ^19.0.0
+    peerDependenciesMeta:
+      '@types/react':
+        optional: true
+
   use-sync-external-store@1.7.0:
     resolution: {integrity: sha512-6L+EeigHMQhdaIPNIFUKwfWJSwWFQ8gJbJ2DLOs5sDIegTwR9fRxvnM3uciHKjIZhFz+KAv2emhWMRvDmMcY8A==}
     peerDependencies:
@@ -3251,6 +3272,10 @@ packages:
   wsl-utils@1.0.1:
     resolution: {integrity: sha512-c16PKLIRxBYpR3jSWsdS7SFp0COm5SOQdiFjY818dYFHJbMGuLBszpF07LBWmOS1uzrHa9VGdynsEgoeKy0oOQ==}
     engines: {node: '>=20'}
+
+  xstate@6.0.0-beta.7:
+    resolution: {integrity: sha512-ByAndzac/2hkgOkh+LFe36PoS1S7qHYNVjfAeRBXcazZBVuyer3iVIcgYPWAnxNHYaWCddgkGwku93Zs1uLxZQ==}
+    hasBin: true
 
   xxhash-wasm@1.1.0:
     resolution: {integrity: sha512-147y/6YNh+tlp6nd/2pWq38i9h6mz/EuQ6njIrmW8D1BS5nCqs0P6DG+m6zTGnNz5I+uhZ0SHxBs9BsPrwcKDA==}
@@ -4592,6 +4617,15 @@ snapshots:
     dependencies:
       '@rolldown/pluginutils': 1.1.1
       vite: 8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)
+
+  '@xstate/react@7.0.0-beta.0(@types/react@19.3.3)(react@19.3.1)(xstate@6.0.0-beta.7)':
+    dependencies:
+      react: 19.3.1
+      use-isomorphic-layout-effect: 1.2.1(@types/react@19.3.3)(react@19.3.1)
+      use-sync-external-store: 1.7.0(react@19.3.1)
+      xstate: 6.0.0-beta.7
+    transitivePeerDependencies:
+      - '@types/react'
 
   '@xyflow/react@13.0.3(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(use-sync-external-store@1.7.0(react@19.3.1))':
     dependencies:
@@ -6170,6 +6204,12 @@ snapshots:
       escalade: 3.2.0
       picocolors: 1.1.1
 
+  use-isomorphic-layout-effect@1.2.1(@types/react@19.3.3)(react@19.3.1):
+    dependencies:
+      react: 19.3.1
+    optionalDependencies:
+      '@types/react': 19.3.3
+
   use-sync-external-store@1.7.0(react@19.3.1):
     dependencies:
       react: 19.3.1
@@ -6275,6 +6315,8 @@ snapshots:
     dependencies:
       is-wsl: 3.1.1
       powershell-utils: 0.2.1
+
+  xstate@6.0.0-beta.7: {}
 
   xxhash-wasm@1.1.0: {}
 

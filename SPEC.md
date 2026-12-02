@@ -1,13 +1,13 @@
 # SPEC: flow
 
-> 一个用 React Flow 编排、直接编译为 XState v6 状态机并可在 Cloudflare 上运行的可视化工作流编辑器。
+> 一个用 React Flow 编排、直接编译为 XState 状态机并可在 Cloudflare 上运行的可视化工作流编辑器。
 
 | 项目 | 内容 |
 | --- | --- |
 | 文档状态 | Draft |
 | 版本 | 0.1 |
 | 日期 | 2026-12-02 |
-| 技术栈 | Astro 7 · Cloudflare Workers · React 19 · React Flow 13 · XState v6 · d3-hierarchy |
+| 技术栈 | Astro 7 · Cloudflare Workers · React 19 · React Flow 13 · XState 6.0.0-beta.7 · d3-hierarchy |
 | 代码目录 | `flow/` |
 | 体验版 | 无需登录，数据存 `localStorage` |
 | 标准版 | `@ebichu-cc/auth` 登录，数据存 Durable Object SQLite，D1 存索引 |
@@ -25,7 +25,7 @@
 
 ### 2.1 产品定位
 
-用户可以在画布上拖拽节点、连线、嵌套子流程，并给节点配置动作（调用大模型、读写 R2、发邮件、等待人工审批等）。编辑结果不是一份「仅供展示的图」，而是一份**可编译、可执行的状态机定义**：`FlowDocument` 是唯一事实来源，`compileFlow()` 将其确定性地转换为 XState v6 的 machine config。
+用户可以在画布上拖拽节点、连线、嵌套子流程，并给节点配置动作（调用大模型、读写 R2、发邮件、等待人工审批等）。编辑结果不是一份「仅供展示的图」，而是一份**可编译、可执行的状态机定义**：`FlowDocument` 是唯一事实来源，`compileFlow()` 将其确定性地转换为 XState 的 machine config。编辑器自身也由 XState actor 驱动，与运行时使用同一套状态机模型。
 
 ### 2.2 核心用户故事
 
@@ -41,7 +41,7 @@
 - **G1**：完整的画布编辑能力：拖拽、增删改查、框选、对齐、撤销重做、自动布局。
 - **G2**：节点支持任意层级嵌套，子流程可折叠、可整体移动、可编译为复合状态。
 - **G3**：连线具备端口语义和实时校验，非法连接在 UI 层和编译层双重拦截。
-- **G4**：编辑器中的流程定义可以直接导出/编译为 XState v6 配置，并能在浏览器或 Durable Object 中执行。
+- **G4**：编辑器中的流程定义可以直接导出/编译为 XState 配置，并能在浏览器或 Durable Object 中执行。
 - **G5**：节点动作可插拔，内置 AI、R2、邮件、HTTP、人工审批等动作。
 - **G6**：体验版与标准版共用同一套领域模型、校验器、编译器和 UI，仅持久化与运行时适配器不同。
 
@@ -77,7 +77,7 @@
 flowchart TB
   subgraph Browser["浏览器"]
     UI["React Flow 画布 / Inspector / Run Panel"]
-    Store["Editor Store (Zustand)"]
+    Store["Editor Actor (XState)"]
     Repo["FlowRepository"]
     Compiler["compileFlow() 纯函数"]
     DemoRT["Demo Runtime (XState Actor)"]
@@ -717,7 +717,7 @@ const points = tree<LayoutNode>()
 
 ### 6.7 撤销 / 重做与剪贴板
 
-- 使用 Zustand + `zundo`，历史深度 100，拖拽/输入合并窗口 300ms。
+- 编辑器 store 使用 XState actor；撤销/重做通过 XState snapshot 历史实现（M1 引入独立 history actor，历史深度 100，拖拽/输入合并窗口 300ms）。
 - 撤销栈只记录领域数据（nodes/edges/variables/meta），不记录 viewport 临时缩放和选中态。
 - 剪贴板使用应用内内存 + `navigator.clipboard` 文本（`.flow-fragment.json`），支持跨标签页粘贴。
 - 粘贴时重写所有节点 ID、边 ID、`parentId`、XOR 分支键，避免冲突。
@@ -893,7 +893,7 @@ export interface Diagnostic {
 
 ### 8.1 定位
 
-本版本的逻辑节点是**单控制流上的条件组合器**，等价于 XState 的 guard：
+本版本的逻辑节点是**单控制流上的条件组合器**，等价于 XState v6 的条件转移函数（guard 语义）：
 
 - 它们不是 BPMN 的并行/包容网关，不会同时激活多条上游分支，也不会做并发 join。
 - 它们在一个控制入口被触发后，读取 context 中的变量或上游产物，计算布尔结果，再从 `true` / `false`（或 XOR 分支）继续。
@@ -970,10 +970,11 @@ JSONata 的输入对象固定为：
 ### 8.5 编译结果
 
 ```ts
+// MachineJSON 形式（由 machineFromJSON 注入 guard sources）
 // logic-and / or / not
 gate: {
   always: [
-    { guard: 'guard:gate:true', target: 'yesNode' },
+    { guard: { type: 'guard:gate:true' }, target: 'yesNode' },
     { target: 'noNode' }
   ]
 }
@@ -981,8 +982,8 @@ gate: {
 // logic-xor
 check: {
   always: [
-    { guard: 'guard:check:branch:pass', target: 'publish' },
-    { guard: 'guard:check:branch:revise', target: 'revise' },
+    { guard: { type: 'guard:check:branch:pass' }, target: 'publish' },
+    { guard: { type: 'guard:check:branch:revise' }, target: 'revise' },
     { target: 'end' } // out:else
   ]
 }
@@ -994,7 +995,7 @@ check: {
 - `join-all` / `join-any`：配合 parallel 区域，实现 AND/OR 并发语义。
 - 届时需要新增端口类型、校验规则与运行时事件聚合，不与当前 `logic-*` 混用。
 
-## 9. XState v6 映射与编译
+## 9. XState 映射与编译
 
 ### 9.1 映射原则
 
@@ -1005,16 +1006,16 @@ check: {
 5. **context 只存数据**，不存 React Flow UI 状态。
 6. **编译确定性**：同一份 `FlowDocument` 永远产生同一份 config（包括 ID 和顺序）。
 
-> 假设：XState v6 继续提供 `setup({ ... }).createMachine(config)` 风格的 API。若 v6 有差异，差异只允许出现在 `src/core/compiler/xstate-adapter.ts`，上层不感知。
+> 当前实现锁定 `xstate@6.0.0-beta.7` + `@xstate/react@7.0.0-beta.0`。编辑器 store 使用 v6 authoring API（`schemas`、transition function、`enq`）；编译器输出可序列化的 `MachineJSON`，运行时通过 `machineFromJSON(json, sources)` 注入 guards/actions/actors。所有 v6 API 差异收敛在 `src/core/compiler/xstate-adapter.ts` 与 `src/stores` 适配层。
 
-`FlowDocument` 的节点字段与 XState 状态字段保持一一对应（`execution` → `entry/invoke/on/after`，`gate` → `always/guard`），边则通过源端口语义编译为转移。因此画布状态经 `toFlowDocument()` 序列化后即可直接用于编译；编辑器另提供「复制 XState 配置」与「下载 handlers 模板」两个导出能力。
+`FlowDocument` 的节点字段与 XState 状态字段保持一一对应（`execution` → `entry/invoke/on/after`，`gate` → `always` + guard reference），边则通过源端口语义编译为转移。因此画布状态经 `toFlowDocument()` 序列化后即可直接用于编译；编辑器另提供「复制 XState 配置」与「下载 handlers 模板」两个导出能力。
 
 ### 9.2 节点 → 状态映射
 
 | 节点 / 模式 | 生成的 XState 片段 |
 | --- | --- |
 | `start` | `start: { always: { target: 'downstream' } }` |
-| `end` | `end: { type: 'final', entry: assign({ outcome }) }` |
+| `end` | `end: { type: 'final', entry: [{ type: 'assign:end:outcome' }] }` |
 | `instant` | `state: { entry: [...], always: [...] }` |
 | `invoke` | `state: { entry: [...], invoke: { id, src, input, onDone, onError } }` |
 | `wait`（event/human） | `state: { entry: [...], on: { EVENT: ... }, after: { timeout: ... } }` |
@@ -1022,20 +1023,22 @@ check: {
 | `subflow` | `state: { initial: 'childStart', states: {...}, onDone: ... }` |
 | `logic-*` | `state: { always: [guarded transitions] }` |
 
+> v6 的代码侧编写使用 transition function：条件写在函数内，副作用通过 `enq` 入队；编译产物则使用 `MachineJSON` 中的 `guard` / `actions` 引用，由 `machineFromJSON` 注入实现。两种形式不要混用。
+
 ### 9.3 边 → 转移映射
 
 | 源节点 / 端口 | 编译为 |
 | --- | --- |
-| `instant.out` | `always`（带 `condition` 时生成 guard） |
-| `invoke.out` | `onDone`（带 `condition` 时生成 guard） |
+| `instant.out` | `always`（带 `condition` 时生成 guard reference） |
+| `invoke.out` | `onDone`（带 `condition` 时生成 guard reference） |
 | `invoke.out:error` | `onError` |
 | `wait.out:event:<NAME>` | `on: { <NAME>: ... }` |
 | `wait.out:timeout` | `after` |
 | `wait`（delay）`out` | `after` |
 | `subflow.out` | 复合状态的 `onDone` |
 | `subflow.out:error` | 复合状态的 `onError` |
-| `logic-and/or/not` `out:true/false` | `always` + 组合 guard / 取反 guard |
-| `logic-xor` `out:branch:<key>` | `always` + 边 condition guard |
+| `logic-and/or/not` `out:true/false` | `always` + 组合 guard reference / 取反 guard reference |
+| `logic-xor` `out:branch:<key>` | `always` + 边 condition guard reference |
 | `logic-xor` `out:else` | `always` 兜底（无 guard） |
 
 ### 9.4 编译算法
@@ -1050,8 +1053,10 @@ export interface CompileOptions {
   strict?: boolean;
 }
 
-/** 可序列化的 machine 配置骨架：guard/action/actor 以字符串 ID 表示 */
-export type MachineConfigJson = Record<string, unknown>;
+import type { AnyStateMachine, MachineJSON } from 'xstate';
+
+/** 可序列化的 v6 定义；复杂表达式可退回 code config + machineToJSON */
+export type MachineDefinition = MachineJSON;
 
 export function compileFlow(
   doc: FlowDocument,
@@ -1066,11 +1071,13 @@ export function compileFlow(
 3. 建立 `nodeById`、`outgoingBySourceHandle`、`incomingByTarget` 索引。
 4. 为每个节点生成状态骨架（start/end/task/subflow/logic）。
 5. 为每个节点的出边生成转移，按 `priority`、再按 `edge.id` 稳定排序。
-6. 为 `instant` / `invoke` 的同步步骤生成 `assign`；为 invoke 生成 actor 与服务映射。
+6. 为 `instant` / `invoke` 的同步步骤生成 `@xstate.assign` action 或自定义 action reference；为 invoke 生成 actor 与服务映射。
 7. 为 wait 节点收集事件名并校验全局唯一；生成 `on` 与 `after`。
 8. 为子流程设置 `initial` 为内部 start，递归编译子节点，收集 `end` 为 final。
 9. 生成根 `initial`、`context` 初始值、内置错误状态。
-10. 返回 `{ config, machine, bindings, diagnostics }`。
+10. 生成 `MachineJSON`；若存在无法数据化的表达式，则生成 v6 code config，并通过 `machineToJSON()` 导出并记录 `getMachineSerializationDiagnostics` 诊断。
+11. 用 `machineFromJSON(definition, { guards, actions, actors, evaluators })` 或 `setup(...).createMachine(...)` 生成可执行 machine。
+12. 返回 `{ definition, machine, bindings, diagnostics }`。
 
 ### 9.5 生成 ID 规范
 
@@ -1098,12 +1105,20 @@ review: {
         id: 'actor:collect:s1',
         src: 'actor:collect:s1',
         input: ({ context }) => context.vars,
-        onDone: { target: 'approved', actions: 'assign:collect:s1' },
+        onDone: ({ context, event }) => ({
+          target: 'approved',
+          context: { vars: { ...context.vars, collect: event.output } }
+        }),
         onError: { target: 'failed' }
       }
     },
     approved: { type: 'final' },
-    failed: { type: 'final', entry: 'action:collect:failed' }
+    failed: {
+      type: 'final',
+      entry: ({ context }) => ({
+        context: { meta: { ...context.meta, outcome: 'failure' } }
+      })
+    }
   },
   onDone: { target: 'publish' }
 }
@@ -1117,31 +1132,37 @@ review: {
 ### 9.7 动作与 invoke 映射
 
 ```ts
-// 同步步骤：entry + assign
-entry: [
-  { type: 'action:normalize:s1' },
-  assign({
-    vars: ({ context, event }) => ({
+// 同步步骤：v6 entry 函数返回 context patch
+entry: ({ context }) => ({
+  context: {
+    vars: {
       ...context.vars,
-      normalized: event.output
-    })
-  })
-]
+      normalized: context.vars.raw
+    }
+  }
+})
 
-// 异步动作：invoke + onDone/onError
+// 异步动作：invoke + onDone/onError 转移函数
 invoke: {
   id: 'actor:draft:s1',
   src: 'actor:draft:s1',
   input: ({ context }) => ({ config: action.config, vars: context.vars }),
-  onDone: { target: 'next', actions: 'assign:draft:s1' },
-  onError: { target: 'handle_error', actions: 'assign:error' }
+  onDone: ({ context, event }) => ({
+    target: 'next',
+    context: { vars: { ...context.vars, draft: event.output } }
+  }),
+  onError: ({ context, event }) => ({
+    target: 'handle_error',
+    context: { vars: { ...context.vars, error: event.error } }
+  })
 }
 ```
 
-- `assignTo` 支持点路径：`result.text`、`items[0].id`。
+- `assignTo` 支持点路径：`result.text`、`items[0].id`；在 v6 中编译为 transition function 的 context patch。
 - 未指定 `assignTo` 时默认写入 `vars[nodeId]`。
-- 同步步骤的 `when` 生成条件 assign 或进入跳过分支；不满足时保留原值。
+- 同步步骤的 `when` 在 transition function 中判断；不满足时返回 `undefined`，保留原值。
 - 动作执行失败且未配置 `out:error` 时，转移到 `__error` 并记录错误。
+- 导出为 `MachineJSON` 时，赋值使用 `@xstate.assign` 或带 evaluator 的自定义 action；无法数据化的复杂映射保留为 code config，并通过 `machineToJSON` 导出。
 
 ### 9.8 错误、超时与取消
 
@@ -1159,7 +1180,13 @@ invoke: {
 输入为 4.8 的文档，输出（省略部分）：
 
 ```ts
-export const flowConfig = {
+// 运行时展开后的形态；definition 则通过 machineToJSON(flowMachine) 获得。
+export const flowMachine = setup({
+  actors: {
+    'actor:draft:s1': draftActor,
+    'actor:publish:s1': publishActor
+  }
+}).createMachine({
   id: 'flow_demo',
   initial: 'start',
   context: {
@@ -1176,52 +1203,48 @@ export const flowConfig = {
       invoke: {
         id: 'actor:draft:s1',
         src: 'actor:draft:s1',
-        input: ({ context }: any) => ({ config: {}, vars: context.vars }),
-        onDone: { target: 'check', actions: 'assign:draft:s1' },
+        input: ({ context }) => ({ config: {}, vars: context.vars }),
+        onDone: ({ context, event }) => ({
+          target: 'check',
+          context: { vars: { ...context.vars, draft: event.output } }
+        }),
         onError: { target: '__error' }
       }
     },
     check: {
-      always: [
-        { guard: 'guard:check:branch:pass', target: 'publish' },
-        { target: 'end' }
-      ]
+      always: ({ context }) =>
+        Number(context.vars.score) >= 0.8
+          ? { target: 'publish' }
+          : { target: 'end' }
     },
     publish: {
       invoke: {
         id: 'actor:publish:s1',
         src: 'actor:publish:s1',
-        input: ({ context }: any) => ({ config: {}, vars: context.vars }),
-        onDone: { target: 'end', actions: 'assign:publish:s1' },
+        input: ({ context }) => ({ config: {}, vars: context.vars }),
+        onDone: { target: 'end' },
         onError: { target: '__error' }
       }
     },
     end: {
       type: 'final',
-      entry: 'action:end:success'
+      entry: ({ context }) => ({
+        context: { meta: { ...context.meta, outcome: 'success' } }
+      })
     },
-    __error: {
-      type: 'final',
-      entry: 'action:__error'
-    },
-    __timeout: {
-      type: 'final',
-      entry: 'action:__timeout'
-    },
-    __cancelled: {
-      type: 'final',
-      entry: 'action:__cancelled'
-    }
+    __error: { type: 'final' },
+    __timeout: { type: 'final' },
+    __cancelled: { type: 'final' }
   }
-} as const;
+});
 ```
 
 配套的 `bindings`：
 
 ```ts
 export interface CompileResult {
-  /** 可序列化，用于导出/版本存储 */
-  config: MachineConfigJson;
+  /** 可序列化，用于导出/版本存储；无法数据化时为 null */
+  definition: MachineJSON | null;
   /** 已注入 guards/actions/actors 的可执行机器 */
   machine: AnyStateMachine;
   bindings: {
@@ -1233,7 +1256,7 @@ export interface CompileResult {
 }
 ```
 
-> 导出的 `config` 中 guard/action 以字符串 ID 出现，不能直接 `JSON.stringify` 后恢复执行；同时提供 `handlers.ts` 模板，或使用 `compileFlow(doc)` 重新生成。这样既满足「可直接作为 XState 配置使用」，又避免序列化函数。
+> v6 的 `machineFromJSON(definition, sources)` 负责把数据定义恢复为可执行机器；`machineToJSON(machine)` 负责反向导出。`definition` 中 guard/action/actor 以引用 ID 出现，实际实现通过 `sources` 注入。若某个动作无法用 JSON 表达，则保留 code config，并在导出时提示需要 evaluator。
 
 ### 9.10 有限覆盖
 
@@ -1801,8 +1824,10 @@ export class RunDO extends DurableObject<Env> {
 ### 12.3 Actor 持久化与时钟
 
 - 每次状态转移后调用 `actor.getPersistedSnapshot()`，JSON 序列化写入 `run.snapshot`。
-- DO 被驱逐后，从 `flow_id + flow_version` 重新编译机器，并用 `createActor(machine, { snapshot })` 恢复。
+- DO 被驱逐后，从 `flow_id + flow_version` 重新编译机器，并用 `restoreActor(machine, snapshot)`（`xstate/persist`）恢复。
+- snapshot 旁边写入 `xstateVersion` / `machineVersion`；不兼容时拒绝恢复或走 `machineVersions` 迁移，避免 beta 升级后静默恢复错误状态。
 - 若文档版本已被删除或机器 ID 变化，运行标记为 `failed`，错误码 `FLOW_VERSION_UNAVAILABLE`。
+- `xstate/durable`（experimental）作为 RunDO 的候选实现评估：可提供 checkpoint/inbox/timer 恢复；未验证前不替换现有 snapshot + clock 方案。
 - **时钟**：XState 的 `after` 依赖 clock；服务端注入 `PersistedClock`：
   - 延迟任务写入 `timer` 表；
   - 使用 `ctx.storage.setAlarm(min(due_at))`；
@@ -1984,15 +2009,12 @@ sequenceDiagram
 
 | 包 | 用途 |
 | --- | --- |
-| `xstate` | 状态机与 actor |
-| `@xstate/react` | React 绑定（Demo 运行面板） |
-| `zustand` | 编辑器 store |
-| `zundo` | 撤销/重做 |
+| `xstate` | 编辑器 store、编译器/运行时；锁定 `6.0.0-beta.7` |
+| `@xstate/react` | React 绑定（编辑器、运行面板）；锁定 `7.0.0-beta.0` |
 | `d3-hierarchy` | 自动布局（`d3.hierarchy` + `d3.tree`） |
 | `jsonata` | 安全表达式 |
 | `zod` | 文档与动作配置校验 |
 | `zod-to-json-schema` | Inspector 表单 schema |
-| `nanoid` | ID 生成 |
 | `@ebichu-cc/auth` | 标准版登录 |
 
 开发依赖：
@@ -2091,8 +2113,9 @@ src/
     flowService.ts
     runService.ts
   stores/
-    editorStore.ts
-    runStore.ts
+    editorMachine.ts
+    persistenceActor.ts
+    runMachine.ts
   lib/
     utils.ts
 ```
@@ -2121,7 +2144,7 @@ src/
 
 | 阶段 | 交付物 | 退出标准 |
 | --- | --- | --- |
-| M0 基础 | 依赖、领域模型、store、受控画布 | 可增删节点并持久化到 localStorage |
+| M0 基础 | 依赖、领域模型、XState 编辑器 actor、localStorage 仓库、受控画布 | 可增删节点并持久化到 localStorage |
 | M1 编辑体验 | CRUD、端口拖拽、连接校验、撤销重做、Inspector | 需求 1、4 验收通过 |
 | M2 嵌套 | subflow 容器、拖入/解组、折叠、内部 start/end、d3.hierarchy 自动布局 | 需求 2 验收通过 |
 | M3 编译 | `compileFlow`、逻辑节点、导出 XState config、Demo 运行 | 需求 5 与「直接作为配置」验收通过 |
@@ -2184,7 +2207,7 @@ src/
 | 原始需求 | 对应章节 | 验收项 |
 | --- | --- | --- |
 | ReactFlow 主体，拖拽 / CRUD / layout | 6 | 17.1.1、17.1.2、17.1.7 |
-| 整个 React Flow 状态可作为 XState v6 配置 | 4、9 | 17.1.3、17.1.5 |
+| 整个 React Flow 状态可作为 XState 配置 | 4、9 | 17.1.3、17.1.5 |
 | 1. 从 handle 新建下一级 node | 6.3 | 17.1.1 |
 | 2. 嵌套，sub flow 作为 child state | 4.7、6.4、9.6 | 17.1.2 |
 | 3. 节点自定义 actions（LLM / R2 / 邮件 / 人工） | 10 | 17.1.3、17.1.6 |
@@ -2198,7 +2221,8 @@ src/
 
 | 风险 | 影响 | 缓解 |
 | --- | --- | --- |
-| XState v6 的 API 与假设不一致 | 编译器适配层返工 | 所有差异收敛到 `xstate-adapter.ts`；编译输出以可序列化 config 为准 |
+| XState 6 beta 的破坏性变更 | store/编译器/运行时返工，运行中 snapshot 失效 | 精确锁定 `6.0.0-beta.7`；snapshot 写入版本；升级前跑全量 M0/M1 冒烟与恢复测试；canary 部署 |
+| `@xstate/react@7.0.0-beta.0` 不稳定 | 编辑器交互异常、SSR/hydration 问题 | 锁定 beta 版本；React 接入收敛到 `src/stores`；升级时优先跑 E2E |
 | `@ebichu-cc/auth` 接口或部署方式未定 | 登录/鉴权阻塞 | 先定义 `AuthAdapter`，提供本地 mock；接入时只改适配器 |
 | React Flow 嵌套坐标与拖动边界问题 | 子流程交互不稳定 | 统一坐标转换函数；E2E 覆盖拖入/拖出/解组；必要时限制跨层拖拽 |
 | `d3.hierarchy` 只接受树，而流程是 DAG | 跨边交叉、层次感弱于完整分层布局 | 先构造主父生成树再交给 `d3.tree`；cross edge 不参与布局；提供宽度感知 sweep；后续可新增边路由 |
@@ -2211,16 +2235,17 @@ src/
 
 ### 18.2 开放问题
 
-1. **XState v6 最终 API**：是否仍使用 `setup().createMachine()`？若改为新入口，仅调整适配层。
-2. **`@ebichu-cc/auth` 契约**：会话格式、cookie 名称、用户 ID 类型、是否支持组织/租户。
-3. **并发语义**：是否需要在 v2 引入 `parallel` / `join-all` / `join-any`，以及届时与现有 `logic-*` 的 UI 区分。
-4. **协作编辑**：是否规划多人实时协同；若需要，应尽早决定 Yjs 与 DO 的结合方式。
-5. **模型供应商**：仅 Workers AI，还是需要 OpenAI/Anthropic 等外部网关。
-6. **运行历史保留策略**：30 天是否合适；是否需要导出/归档。
-7. **分享与权限**：是否需要 `unlisted` 只读链接、团队可见、公开模板市场。
-8. **模板生态**：是否提供官方模板与一键克隆；模板是否需要独立市场页。
-9. **审批渠道**：除邮件外，是否需要站内通知、Slack、Webhook。
-10. **表达式能力边界**：JSONata 是否足够；是否需要更贴近 JavaScript 的语法子集（仍保持安全沙箱）。
+1. **XState 6 beta 升级策略**：每次 beta 升级是否保留现有 snapshot？何时切到 stable？升级差异始终收敛在 `xstate-adapter.ts` 与 `src/stores`。
+2. **`xstate/durable` 采用时机**：实验 API 稳定前，RunDO 是否继续使用自研 snapshot + clock + inbox。
+3. **`@ebichu-cc/auth` 契约**：会话格式、cookie 名称、用户 ID 类型、是否支持组织/租户。
+4. **并发语义**：是否需要在 v2 引入 `parallel` / `join-all` / `join-any`，以及届时与现有 `logic-*` 的 UI 区分。
+5. **协作编辑**：是否规划多人实时协同；若需要，应尽早决定 Yjs 与 DO 的结合方式。
+6. **模型供应商**：仅 Workers AI，还是需要 OpenAI/Anthropic 等外部网关。
+7. **运行历史保留策略**：30 天是否合适；是否需要导出/归档。
+8. **分享与权限**：是否需要 `unlisted` 只读链接、团队可见、公开模板市场。
+9. **模板生态**：是否提供官方模板与一键克隆；模板是否需要独立市场页。
+10. **审批渠道**：除邮件外，是否需要站内通知、Slack、Webhook。
+11. **表达式能力边界**：JSONata 是否足够；是否需要更贴近 JavaScript 的语法子集（仍保持安全沙箱）。
 
 ---
 
