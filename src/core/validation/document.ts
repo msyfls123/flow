@@ -6,12 +6,22 @@ import {
   type FlowNode,
   type FlowNodeType,
 } from '@/core/model';
+import {
+  defaultActionRegistry,
+  validateActionStep,
+  type ActionRegistry,
+} from '@/core/actions';
 import { validateExpression } from '@/core/expression';
 import {
   analyzeForkJoins,
   type ForkJoinAnalysis,
 } from '@/core/graph';
 import type { Diagnostic } from './types';
+
+interface ValidateFlowOptions {
+  mode?: 'demo' | 'cloud';
+  registry?: ActionRegistry;
+}
 
 const ID_PATTERN = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
 const RESERVED_PREFIX = '__';
@@ -499,6 +509,81 @@ function checkCycles(doc: FlowDocument): Diagnostic[] {
   return diagnostics;
 }
 
+function checkActions(
+  doc: FlowDocument,
+  options: ValidateFlowOptions,
+): Diagnostic[] {
+  const diagnostics: Diagnostic[] = [];
+  const mode = options.mode ?? 'demo';
+  const registry = options.registry ?? defaultActionRegistry;
+
+  for (const node of doc.nodes) {
+    const execution = node.data.execution;
+    if (!execution) continue;
+
+    const steps =
+      execution.kind === 'instant' || execution.kind === 'invoke'
+        ? execution.steps ?? []
+        : [];
+
+    for (const step of steps) {
+      const result = validateActionStep(step, {
+        registry,
+        mode,
+        requireSync: true,
+      });
+      if (!result.ok) {
+        diagnostics.push({
+          code: 'E_ACTION_CONFIG',
+          severity: 'error',
+          message: `节点 "${node.id}" 的步骤 "${step.id}"：${result.message}`,
+          nodeId: node.id,
+        });
+      }
+      if (step.when) {
+        const expression = validateExpression(step.when);
+        if (!expression.ok) {
+          diagnostics.push({
+            code: 'E_EXPRESSION_INVALID',
+            severity: 'error',
+            message: `节点 "${node.id}" 的步骤 "${step.id}" 条件无效：${expression.message}`,
+            nodeId: node.id,
+          });
+        }
+      }
+    }
+
+    if (execution.kind === 'invoke') {
+      const result = validateActionStep(execution.invoke, {
+        registry,
+        mode,
+        requireAsync: true,
+      });
+      if (!result.ok) {
+        diagnostics.push({
+          code: 'E_ACTION_CONFIG',
+          severity: 'error',
+          message: `节点 "${node.id}" 的 invoke 动作：${result.message}`,
+          nodeId: node.id,
+        });
+      }
+      if (execution.invoke.when) {
+        const expression = validateExpression(execution.invoke.when);
+        if (!expression.ok) {
+          diagnostics.push({
+            code: 'E_EXPRESSION_INVALID',
+            severity: 'error',
+            message: `节点 "${node.id}" 的 invoke 条件无效：${expression.message}`,
+            nodeId: node.id,
+          });
+        }
+      }
+    }
+  }
+
+  return diagnostics;
+}
+
 function checkWarnings(doc: FlowDocument): Diagnostic[] {
   const diagnostics: Diagnostic[] = [];
 
@@ -531,7 +616,10 @@ function checkWarnings(doc: FlowDocument): Diagnostic[] {
  * Full document validation. Runs before compiling and before persisting to the
  * cloud tier; connection-time checks live in `validateConnection`.
  */
-export function validateFlow(doc: FlowDocument): Diagnostic[] {
+export function validateFlow(
+  doc: FlowDocument,
+  options: ValidateFlowOptions = {},
+): Diagnostic[] {
   const diagnostics: Diagnostic[] = [];
   const forkJoin = analyzeForkJoins(doc);
 
@@ -569,6 +657,7 @@ export function validateFlow(doc: FlowDocument): Diagnostic[] {
     ...checkLevels(doc),
     ...checkEdges(doc, forkJoin),
     ...checkLogicNodes(doc),
+    ...checkActions(doc, options),
     ...checkCycles(doc),
     ...checkWarnings(doc),
     ...forkJoin.diagnostics,

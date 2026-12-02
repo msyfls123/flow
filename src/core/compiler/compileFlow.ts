@@ -5,6 +5,7 @@ import {
   type AnyStateMachine,
   type MachineJSON,
 } from 'xstate';
+import type { ActionRegistry } from '@/core/actions';
 import type { FlowContext, FlowDocument, FlowEdge, FlowNode } from '@/core/model';
 import { evaluateCondition, getPath, setPath } from '@/core/expression';
 import {
@@ -22,6 +23,8 @@ export interface CompileOptions {
   mode?: 'demo' | 'cloud';
   /** Overrides for invoke actor implementations, keyed by `actor:<nodeId>:<stepId>`. */
   actors?: Record<string, AnyActorLogic>;
+  /** Custom action registry merged with the built-ins. */
+  registry?: ActionRegistry;
   /** Skip document validation (used by tests that build a partial document). */
   skipValidation?: boolean;
   /**
@@ -50,6 +53,18 @@ export interface CompileResult {
 
 const EVENT_HANDLE_PREFIX = 'out:event:';
 const RESERVED_STATES = ['__error', '__timeout', '__cancelled'] as const;
+
+const RESERVED_STATE_IDS = {
+  __error: 'flow_error',
+  __timeout: 'flow_timeout',
+  __cancelled: 'flow_cancelled',
+} as const;
+
+function reservedTarget(
+  key: keyof typeof RESERVED_STATE_IDS,
+): string {
+  return `#${RESERVED_STATE_IDS[key]}`;
+}
 
 type StateConfig = Record<string, unknown>;
 type TransitionFunction = (args: any) => unknown;
@@ -141,6 +156,27 @@ function transitionTo(
     return Object.keys(context).length > 0
       ? { target, context }
       : { target };
+  };
+}
+
+function waitEventTransition(
+  edge: FlowEdge,
+  assignTo?: string,
+): TransitionFunction {
+  const guard = edgeGuard(edge);
+  return (args: any) => {
+    if (guard && !guard(args)) return undefined;
+    if (!assignTo) return { target: edge.target };
+    return {
+      target: edge.target,
+      context: {
+        vars: setPath(
+          args.context?.vars ?? {},
+          assignTo,
+          args.event ?? {},
+        ),
+      },
+    };
   };
 }
 
@@ -339,7 +375,7 @@ function buildWaitState(
     state.after = {
       [Math.max(0, wait.durationMs)]: target
         ? { target }
-        : { target: '__timeout' },
+        : { target: reservedTarget('__timeout') },
     };
     return state;
   }
@@ -350,7 +386,9 @@ function buildWaitState(
     if (!handle.startsWith(EVENT_HANDLE_PREFIX)) continue;
     const eventName = handle.slice(EVENT_HANDLE_PREFIX.length);
     if (!eventName) continue;
-    const transition = transitionTo(edge, edge.data?.assignTo as string | undefined);
+    const assignTo = wait.events.find((event) => event.name === eventName)
+      ?.assignTo;
+    const transition = waitEventTransition(edge, assignTo);
     const current = on[eventName];
     on[eventName] = current
       ? Array.isArray(current)
@@ -364,7 +402,8 @@ function buildWaitState(
   const timeout = wait.timeoutMs;
   if (timeout && timeout > 0) {
     const target =
-      firstTarget(doc, node.id, 'out:timeout', overrides) ?? '__timeout';
+      firstTarget(doc, node.id, 'out:timeout', overrides) ??
+      reservedTarget('__timeout');
     state.after = { [timeout]: { target } };
   }
 
@@ -398,15 +437,18 @@ function buildTaskState(
       overrides,
     );
     const errorTarget =
-      firstTarget(doc, node.id, 'out:error', overrides) ?? '__error';
+      firstTarget(doc, node.id, 'out:error', overrides) ??
+      reservedTarget('__error');
     const state: StateConfig = {
       invoke: {
         id: src,
         src,
         input: ({ context }: any) => ({
           nodeId: node.id,
+          flowId: context?.flowId ?? '',
           step: execution.invoke,
           vars: context?.vars ?? {},
+          retry: execution.retry,
         }),
         onDone: onDone.length === 1 ? onDone[0] : onDone,
         onError: ({ context, event }: any) => ({
@@ -417,6 +459,11 @@ function buildTaskState(
               [`${node.id}Error`]:
                 (event as { error?: { message?: string } })?.error?.message ??
                 '动作执行失败',
+            },
+            meta: {
+              ...(context?.meta ?? {}),
+              outcome: 'failure',
+              errorNodeId: node.id,
             },
           },
         }),
@@ -623,7 +670,12 @@ export function compileFlow(
   doc: FlowDocument,
   options: CompileOptions = {},
 ): CompileResult {
-  const diagnostics = options.skipValidation ? [] : validateFlow(doc);
+  const diagnostics = options.skipValidation
+    ? []
+    : validateFlow(doc, {
+        mode: options.mode,
+        registry: options.registry,
+      });
   const bindings = collectBindings(doc);
 
   if (hasErrors(diagnostics)) {
@@ -659,7 +711,10 @@ export function compileFlow(
   const actors =
     options.mode === 'cloud'
       ? options.actors ?? {}
-      : { ...createDemoActors(doc), ...(options.actors ?? {}) };
+      : {
+          ...createDemoActors(doc, options.registry),
+          ...(options.actors ?? {}),
+        };
 
   const config = {
     id: `flow_${doc.id}`,
@@ -671,6 +726,7 @@ export function compileFlow(
         RESERVED_STATES.map((key) => [
           key,
           {
+            id: RESERVED_STATE_IDS[key],
             type: 'final',
             entry:
               key === '__error'

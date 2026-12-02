@@ -1,6 +1,7 @@
 import { Handle, Position, type NodeProps } from '@xyflow/react';
 import type { FlowNode, FlowNodeType } from '@/core/model';
 import { useEditorSelector } from '@/stores';
+import { useRunNodeVisual } from '@/components/canvas/RunHighlight';
 import { cn } from '@/lib/utils';
 import { NodeAddButton, NodeDeleteButton } from './NodeShell';
 
@@ -20,6 +21,9 @@ export function LogicNode({ id, type, data, selected }: NodeProps<FlowNode>) {
       ? (type as Extract<FlowNodeType, `logic-${string}`>)
       : 'logic-and';
   const meta = LOGIC_LABELS[nodeType];
+  const visual = useRunNodeVisual(id);
+  const active = visual === 'active';
+  const failed = visual === 'error';
   const operandCount = data.gate?.operands.length ?? 0;
   const isXor = nodeType === 'logic-xor';
   const branches = isXor ? (data.gate?.branches ?? []) : [];
@@ -43,8 +47,31 @@ export function LogicNode({ id, type, data, selected }: NodeProps<FlowNode>) {
       className={cn(
         'group relative w-37.5 rounded-lg border bg-card text-card-foreground shadow-sm transition',
         selected && 'ring-2 ring-primary ring-offset-2 ring-offset-background',
+        active &&
+          'border-emerald-500 ring-2 ring-emerald-500 ring-offset-2 ring-offset-background shadow-[0_0_24px_rgba(16,185,129,0.25)]',
+        failed &&
+          'border-destructive ring-2 ring-destructive ring-offset-2 ring-offset-background shadow-[0_0_24px_rgba(239,68,68,0.25)]',
       )}
     >
+      {(active || failed) && (
+        <span
+          aria-label={failed ? '运行出错节点' : '当前运行节点'}
+          className="pointer-events-none absolute -right-1.5 -top-1.5 flex size-3 items-center justify-center"
+        >
+          <span
+            className={cn(
+              'absolute inline-flex size-3 animate-ping rounded-full opacity-60',
+              failed ? 'bg-red-400' : 'bg-emerald-400',
+            )}
+          />
+          <span
+            className={cn(
+              'relative inline-flex size-2 rounded-full',
+              failed ? 'bg-destructive' : 'bg-emerald-500',
+            )}
+          />
+        </span>
+      )}
       <Handle
         type="target"
         position={Position.Top}

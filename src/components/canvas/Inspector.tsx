@@ -1,4 +1,4 @@
-import { Plus, Trash2, Ungroup } from 'lucide-react';
+import { Trash2, Ungroup } from 'lucide-react';
 import {
   getHandles,
   NODE_TYPE_LABELS,
@@ -8,220 +8,13 @@ import {
   type FlowNodeData,
 } from '@/core/model';
 import { useEditorActorRef, useEditorSelector } from '@/stores';
+import { ExecutionEditor } from './ExecutionEditor';
 import { ExpressionEditor } from './ExpressionEditor';
 import { VariablesPanel } from './VariablesPanel';
 
 const fieldClass =
   'w-full rounded border border-border bg-background px-2 py-1.5 text-sm outline-none focus:border-ring';
 const labelClass = 'mb-1 block text-[11px] font-medium text-muted-foreground';
-
-function executionLabel(node: FlowNode): string {
-  const execution = node.data.execution;
-  if (!execution) return '无执行配置';
-  switch (execution.kind) {
-    case 'instant':
-      return '即时节点';
-    case 'invoke':
-      return `异步动作 · ${execution.invoke.type}`;
-    case 'wait':
-      return `等待 · ${execution.wait.kind}`;
-    case 'final':
-      return `结束 · ${execution.outcome}`;
-  }
-}
-
-function literalText(value: unknown): string {
-  if (value === undefined) return '';
-  if (typeof value === 'string') return value;
-  try {
-    return JSON.stringify(value);
-  } catch {
-    return String(value);
-  }
-}
-
-function parseLiteral(text: string): unknown {
-  if (text.trim() === '') return '';
-  try {
-    return JSON.parse(text);
-  } catch {
-    return text;
-  }
-}
-
-function NodeWritesEditor({
-  node,
-  update,
-}: {
-  node: FlowNode;
-  update: (data: Partial<FlowNodeData>) => void;
-}) {
-  const execution = node.data.execution;
-  if (!execution) return null;
-
-  if (execution.kind === 'invoke') {
-    return (
-      <div>
-        <label className={labelClass} htmlFor="inspector-invoke-assign">
-          输出写入 vars
-        </label>
-        <input
-          id="inspector-invoke-assign"
-          className={`${fieldClass} font-mono text-xs`}
-          placeholder={`默认 vars.${node.id}`}
-          value={execution.invoke.assignTo ?? ''}
-          onChange={(event) =>
-            update({
-              execution: {
-                ...execution,
-                invoke: {
-                  ...execution.invoke,
-                  assignTo: event.target.value || undefined,
-                },
-              },
-            })
-          }
-        />
-        <p className="mt-1 text-[10px] text-muted-foreground">
-          动作输出会写入该路径；留空时写入 vars.&lt;nodeId&gt;。
-        </p>
-      </div>
-    );
-  }
-
-  if (execution.kind !== 'instant') return null;
-  const steps = execution.steps ?? [];
-
-  const setSteps = (next: typeof steps) => {
-    update({ execution: { ...execution, steps: next } });
-  };
-
-  return (
-    <div>
-      <div className="flex items-center justify-between">
-        <div className={labelClass}>写入变量（运行节点时）</div>
-        <button
-          type="button"
-          aria-label="添加赋值步骤"
-          title="添加赋值步骤"
-          className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
-          onClick={() => {
-            let index = steps.length + 1;
-            while (steps.some((step) => step.id === `set${index}`)) {
-              index += 1;
-            }
-            setSteps([
-              ...steps,
-              {
-                id: `set${index}`,
-                type: 'data.set',
-                config: { value: '' },
-                assignTo: '',
-              },
-            ]);
-          }}
-        >
-          <Plus className="size-3.5" />
-        </button>
-      </div>
-
-      <div className="mt-1 space-y-2">
-        {steps.length === 0 && (
-          <p className="text-[10px] text-muted-foreground">
-            暂无写入步骤。添加后，节点进入时会按顺序写入 vars。
-          </p>
-        )}
-        {steps.map((step) => (
-          <div
-            key={step.id}
-            className="space-y-1 rounded border border-border bg-muted/20 p-1.5"
-          >
-            <div className="flex items-center justify-between">
-              <span className="font-mono text-[10px] text-muted-foreground">
-                {step.type}
-              </span>
-              <button
-                type="button"
-                aria-label={`删除步骤 ${step.id}`}
-                title="删除步骤"
-                className="rounded p-0.5 text-destructive hover:bg-destructive/10"
-                onClick={() =>
-                  setSteps(steps.filter((item) => item.id !== step.id))
-                }
-              >
-                <Trash2 className="size-3" />
-              </button>
-            </div>
-            <input
-              aria-label="写入路径"
-              className={`${fieldClass} font-mono text-[11px]`}
-              placeholder={`默认 vars.${step.id}`}
-              value={step.assignTo ?? ''}
-              onChange={(event) =>
-                setSteps(
-                  steps.map((item) =>
-                    item.id === step.id
-                      ? {
-                          ...item,
-                          assignTo: event.target.value || undefined,
-                        }
-                      : item,
-                  ),
-                )
-              }
-            />
-            {step.type === 'data.template' ? (
-              <textarea
-                aria-label="模板"
-                className={`${fieldClass} font-mono text-[11px]`}
-                rows={2}
-                placeholder="例如 {{ vars.topic }}"
-                value={String(step.config?.template ?? '')}
-                onChange={(event) =>
-                  setSteps(
-                    steps.map((item) =>
-                      item.id === step.id
-                        ? {
-                            ...item,
-                            config: {
-                              ...item.config,
-                              template: event.target.value,
-                            },
-                          }
-                        : item,
-                    ),
-                  )
-                }
-              />
-            ) : step.type === 'data.set' ? (
-              <input
-                aria-label="写入值"
-                className={`${fieldClass} font-mono text-[11px]`}
-                placeholder="JSON 或文本"
-                value={literalText(step.config?.value)}
-                onChange={(event) =>
-                  setSteps(
-                    steps.map((item) =>
-                      item.id === step.id
-                        ? {
-                            ...item,
-                            config: {
-                              ...item.config,
-                              value: parseLiteral(event.target.value),
-                            },
-                          }
-                        : item,
-                    ),
-                  )
-                }
-              />
-            ) : null}
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-}
 
 function NodeInspector({ node }: { node: FlowNode }) {
   const actorRef = useEditorActorRef();
@@ -300,12 +93,8 @@ function NodeInspector({ node }: { node: FlowNode }) {
         />
       </div>
 
-      <div className="rounded border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
-        执行模式：{executionLabel(node)}
-      </div>
-
       {node.type === 'task' && (
-        <NodeWritesEditor node={node} update={update} />
+        <ExecutionEditor node={node} update={update} />
       )}
 
       {node.type === 'end' && (

@@ -16,6 +16,39 @@ export interface CreateDemoDocumentOptions {
   title?: string;
 }
 
+/** A brand-new flow: a single `start` node and nothing else. */
+export function createBlankDocument(
+  options: CreateDemoDocumentOptions = {},
+): FlowDocument {
+  const {
+    id = DEMO_FLOW_ID,
+    version = 0,
+    now = Date.now(),
+    title = '空白流程',
+  } = options;
+
+  const base = createDefaultDocument({ id, version, title, now });
+  const start: FlowNode = {
+    id: 'start',
+    type: 'start',
+    position: { x: 0, y: 0 },
+    data: { label: '开始' },
+  };
+
+  return {
+    ...base,
+    variables: [],
+    nodes: [start],
+    edges: [],
+    meta: {
+      ...base.meta,
+      title,
+      description: '全新流程：从 start 节点开始搭建。',
+      tags: ['blank'],
+    },
+  };
+}
+
 function node(
   id: string,
   type: FlowNodeType,
@@ -55,10 +88,30 @@ function edge(
   };
 }
 
+function setStep(
+  id: string,
+  assignTo: string,
+  value: unknown,
+): NonNullable<FlowNodeData['execution']> {
+  return {
+    kind: 'instant',
+    steps: [
+      {
+        id,
+        type: 'data.set',
+        config: { value },
+        assignTo,
+      },
+    ],
+  };
+}
+
 /**
  * A runnable showcase of every feature implemented so far:
- * variables, instant/invoke tasks, subflow, fork + AND join, XOR routing,
- * OR join, NOT, conditions, demo actions and terminal outcomes.
+ * - 高分（>=0.8）直接发布并发邮件
+ * - 低分（<0.5）标记不通过并发站内通知
+ * - 0.5~0.8 进入人工复核，通过走发布+邮件，驳回走站内通知
+ * - 通知分支经 OR 合并后按 approved 决定成功/失败
  */
 export function createDemoDocument(
   options: CreateDemoDocumentOptions = {},
@@ -73,7 +126,7 @@ export function createDemoDocument(
   const base = createDefaultDocument({ id, version, title, now });
 
   const nodes: FlowNode[] = [
-    node('start', 'start', '开始', {}, undefined),
+    node('start', 'start', '开始'),
     node(
       'prepare',
       'task',
@@ -126,17 +179,7 @@ export function createDemoDocument(
       '收集素材',
       {
         description: '即时动作：写入 vars.materials。',
-        execution: {
-          kind: 'instant',
-          steps: [
-            {
-              id: 'collect',
-              type: 'data.set',
-              config: { value: ['用户访谈', '数据看板'] },
-              assignTo: 'materials',
-            },
-          ],
-        },
+        execution: setStep('collect', 'materials', ['用户访谈', '数据看板']),
       },
     ),
     node(
@@ -154,12 +197,13 @@ export function createDemoDocument(
       'logic-xor',
       '评分分流',
       {
-        description: 'XOR 按条件优先级选择一条分支，out:else 兜底。',
+        description:
+          'XOR：>=0.8 直接发布；0.5~0.8 人工复核；<0.5 直接不通过。',
         gate: {
           operands: [],
           branches: [
-            { key: 'pass', label: '高分' },
-            { key: 'revise', label: '待修订' },
+            { key: 'publish', label: '直接发布' },
+            { key: 'review', label: '人工复核' },
           ],
         },
       },
@@ -169,34 +213,21 @@ export function createDemoDocument(
       'task',
       '发布',
       {
-        description: 'XOR 高分分支。',
+        description: '高分直接发布：写入 approved=true、published=true。',
         execution: {
           kind: 'instant',
           steps: [
             {
-              id: 'publish',
+              id: 'approved',
+              type: 'data.set',
+              config: { value: true },
+              assignTo: 'approved',
+            },
+            {
+              id: 'published',
               type: 'data.set',
               config: { value: true },
               assignTo: 'published',
-            },
-          ],
-        },
-      },
-    ),
-    node(
-      'revise',
-      'task',
-      '修订',
-      {
-        description: 'XOR 中等分支。',
-        execution: {
-          kind: 'instant',
-          steps: [
-            {
-              id: 'revise',
-              type: 'data.set',
-              config: { value: true },
-              assignTo: 'revised',
             },
           ],
         },
@@ -208,21 +239,56 @@ export function createDemoDocument(
       '人工复核子流程',
       {
         description:
-          '子流程编译为 XState 复合状态；内部 start → 复核任务 → end。',
+          '0.5~0.8 进入人工复核；内部等待 APPROVED / REJECTED。',
       },
     ),
     node('review-start', 'start', '开始', {}, 'review'),
     node(
-      'review-task',
+      'review-wait',
       'task',
-      '复核任务',
+      '人工复核',
       {
-        description: '子流程内部任务，结束后触发 subflow.onDone。',
+        description:
+          'wait.human：运行会停在这里，可在 RunPanel 发送 APPROVED / REJECTED。',
+        execution: {
+          kind: 'wait',
+          wait: {
+            kind: 'human',
+            prompt: '请复核生成内容',
+            assignee: 'reviewer@example.com',
+            events: [
+              { name: 'APPROVED', label: '通过', assignTo: 'reviewDecision' },
+              { name: 'REJECTED', label: '驳回', assignTo: 'reviewDecision' },
+            ],
+            timeoutMs: 86_400_000,
+          },
+        },
+      },
+      'review',
+    ),
+    node(
+      'review-pass',
+      'task',
+      '审核通过',
+      {
+        description: '审核通过：写入 approved=true、published=true。',
         execution: {
           kind: 'instant',
           steps: [
             {
-              id: 'review',
+              id: 'approved',
+              type: 'data.set',
+              config: { value: true },
+              assignTo: 'approved',
+            },
+            {
+              id: 'published',
+              type: 'data.set',
+              config: { value: true },
+              assignTo: 'published',
+            },
+            {
+              id: 'reviewed',
               type: 'data.set',
               config: { value: true },
               assignTo: 'reviewed',
@@ -232,36 +298,56 @@ export function createDemoDocument(
       },
       'review',
     ),
-    node('review-end', 'end', '结束', {
-      execution: { kind: 'final', outcome: 'success' },
-    }, 'review'),
     node(
-      'finalize',
+      'review-reject',
       'task',
-      '汇总结果',
+      '审核驳回',
       {
-        description: '三条上游路径的 merge 点；入边没有数量限制。',
+        description: '审核驳回：写入 approved=false、reviewed=true。',
         execution: {
           kind: 'instant',
           steps: [
             {
-              id: 'finalize',
+              id: 'approved',
+              type: 'data.set',
+              config: { value: false },
+              assignTo: 'approved',
+            },
+            {
+              id: 'reviewed',
               type: 'data.set',
               config: { value: true },
-              assignTo: 'finalized',
+              assignTo: 'reviewed',
             },
           ],
         },
       },
+      'review',
     ),
     node(
-      'fork-notify',
+      'review-end',
+      'end',
+      '结束',
+      { execution: { kind: 'final', outcome: 'success' } },
+      'review',
+    ),
+    node(
+      'mark-failed',
       'task',
-      '通知分发',
+      '标记不通过',
       {
-        description:
-          '另一个 fork：邮件通知 + 站内通知，汇合到 OR join。',
-        execution: { kind: 'instant', steps: [] },
+        description: '<0.5 分：写入 approved=false，走站内通知。',
+        execution: {
+          kind: 'instant',
+          steps: [
+            {
+              id: 'approved',
+              type: 'data.set',
+              config: { value: false },
+              assignTo: 'approved',
+            },
+          ],
+        },
       },
     ),
     node(
@@ -269,35 +355,38 @@ export function createDemoDocument(
       'task',
       '邮件通知',
       {
-        description: 'invoke 动作：Demo 邮件发送。',
+        description: '通过路径：invoke.email.send。',
         execution: {
           kind: 'invoke',
           invoke: {
             id: 'email',
             type: 'email.send',
-            config: { to: 'team@example.com' },
+            config: {
+              to: 'team@example.com',
+              subject: '发布通过：{{ vars.topic }}',
+            },
             assignTo: 'emailResult',
           },
         },
       },
     ),
     node(
-      'notify-app',
+      'notify-inapp',
       'task',
       '站内通知',
       {
-        description: 'OR join 会跳过这条分支（只执行优先级最高的分支）。',
-        execution: {
-          kind: 'instant',
-          steps: [
-            {
-              id: 'notify',
-              type: 'data.set',
-              config: { value: true },
-              assignTo: 'notified',
-            },
-          ],
-        },
+        description: '不通过路径：写入 notified=true。',
+        execution: setStep('notify', 'notified', true),
+      },
+    ),
+    node(
+      'review-notify',
+      'logic-and',
+      '审核结果分流',
+      {
+        description:
+          '条件组合器：approved=true 走邮件，否则走站内通知。',
+        gate: { operands: ['vars.approved', 'true'] },
       },
     ),
     node(
@@ -306,18 +395,26 @@ export function createDemoDocument(
       'OR 汇合',
       {
         description:
-          '多入边 = join。OR 在当前串行调度中执行第一条分支后立即继续。',
+          '只有一条通知路径会执行，OR 作为合并点：任一入边到达即继续。',
         gate: { operands: [] },
       },
     ),
     node(
-      'approved',
-      'logic-not',
-      '是否未通过',
+      'finalize',
+      'task',
+      '汇总结果',
       {
-        description:
-          'NOT 取反 vars.approved。示例默认 approved=true，因此走 out:false → 成功。',
-        gate: { operands: ['vars.approved'] },
+        description: '通知完成后汇总，写入 finalized=true。',
+        execution: setStep('finalize', 'finalized', true),
+      },
+    ),
+    node(
+      'approved-check',
+      'logic-and',
+      '是否通过',
+      {
+        description: '按 approved 决定结束成功或失败。',
+        gate: { operands: ['vars.approved', 'true'] },
       },
     ),
     node('end-ok', 'end', '结束 · 成功', {
@@ -341,34 +438,48 @@ export function createDemoDocument(
       'e-check-publish',
       'check',
       'publish',
-      'out:branch:pass',
+      'out:branch:publish',
       'vars.score >= 0.8',
       0,
     ),
     edge(
-      'e-check-revise',
+      'e-check-review',
       'check',
-      'revise',
-      'out:branch:revise',
+      'review',
+      'out:branch:review',
       'vars.score >= 0.5',
       1,
     ),
-    edge('e-check-review', 'check', 'review', 'out:else', undefined, 2),
+    edge('e-check-failed', 'check', 'mark-failed', 'out:else', undefined, 2),
 
-    edge('e-publish-finalize', 'publish', 'finalize'),
-    edge('e-revise-finalize', 'revise', 'finalize'),
-    edge('e-review-finalize', 'review', 'finalize'),
-    edge('e-finalize-notify', 'finalize', 'fork-notify'),
-    edge('e-notify-email', 'fork-notify', 'notify-email', 'out', undefined, 0),
-    edge('e-notify-app', 'fork-notify', 'notify-app', 'out', undefined, 1),
-    edge('e-email-join', 'notify-email', 'join-notify'),
-    edge('e-app-join', 'notify-app', 'join-notify'),
-    edge('e-join-approved', 'join-notify', 'approved', 'out:true'),
-    edge('e-approved-fail', 'approved', 'end-fail', 'out:true'),
-    edge('e-approved-ok', 'approved', 'end-ok', 'out:false'),
+    edge('e-publish-email', 'publish', 'notify-email'),
+    edge('e-review-notify', 'review', 'review-notify'),
+    edge('e-review-notify-email', 'review-notify', 'notify-email', 'out:true'),
+    edge('e-review-notify-inapp', 'review-notify', 'notify-inapp', 'out:false'),
+    edge('e-failed-inapp', 'mark-failed', 'notify-inapp'),
 
-    edge('e-review-start-task', 'review-start', 'review-task'),
-    edge('e-review-task-end', 'review-task', 'review-end'),
+    edge('e-email-or', 'notify-email', 'join-notify'),
+    edge('e-inapp-or', 'notify-inapp', 'join-notify'),
+    edge('e-or-finalize', 'join-notify', 'finalize', 'out:true'),
+    edge('e-finalize-check', 'finalize', 'approved-check'),
+    edge('e-check-ok', 'approved-check', 'end-ok', 'out:true'),
+    edge('e-check-fail', 'approved-check', 'end-fail', 'out:false'),
+
+    edge('e-review-start-wait', 'review-start', 'review-wait'),
+    edge(
+      'e-review-wait-approve',
+      'review-wait',
+      'review-pass',
+      'out:event:APPROVED',
+    ),
+    edge(
+      'e-review-wait-reject',
+      'review-wait',
+      'review-reject',
+      'out:event:REJECTED',
+    ),
+    edge('e-review-pass-end', 'review-pass', 'review-end'),
+    edge('e-review-reject-end', 'review-reject', 'review-end'),
   ];
 
   const doc: FlowDocument = {
@@ -384,20 +495,20 @@ export function createDemoDocument(
         key: 'score',
         type: 'number',
         defaultValue: 0.9,
-        description: 'XOR 分流使用；>=0.8 走高分分支',
+        description: '>=0.8 直接发布；0.5~0.8 人工复核；<0.5 直接不通过',
       },
       {
         key: 'approved',
         type: 'boolean',
-        defaultValue: true,
-        description: 'NOT 节点取反；true 时走成功出口',
+        defaultValue: false,
+        description: '由评分/审核结果写入；决定最终成功或失败',
       },
     ],
     meta: {
       ...base.meta,
       title,
       description:
-        '演示：fork/AND join、XOR、OR join、NOT、子流程、Demo 动作与变量。',
+        '演示：评分分流、发布/人工复核/不通过、邮件/站内通知、OR 合并、fork/AND join、Demo 动作与变量。',
       tags: ['demo', 'and-join'],
     },
     nodes,

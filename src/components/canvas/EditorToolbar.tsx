@@ -1,10 +1,11 @@
 import { useReactFlow } from '@xyflow/react';
 import {
   Download,
+  FilePlus2,
   LayoutTemplate,
   Play,
+  Presentation,
   Redo2,
-  RotateCcw,
   Save,
   Trash2,
   Undo2,
@@ -47,6 +48,14 @@ export function EditorToolbar({
 }) {
   const actorRef = useEditorActorRef();
   const title = useEditorSelector((snapshot) => snapshot.context.doc.meta.title);
+  const mode = useEditorSelector((snapshot) => {
+    const tags = snapshot.context.doc.meta.tags;
+    return tags.includes('demo')
+      ? 'demo'
+      : tags.includes('blank')
+        ? 'blank'
+        : 'flow';
+  });
   const saveStatus = useEditorSelector(
     (snapshot) => snapshot.context.saveStatus,
   );
@@ -103,6 +112,19 @@ export function EditorToolbar({
         }
         onKeyDown={(event) => event.stopPropagation()}
       />
+
+      <span
+        className={cn(
+          'rounded px-1.5 py-0.5 text-[10px] font-semibold',
+          mode === 'demo'
+            ? 'bg-violet-500/15 text-violet-700 dark:text-violet-300'
+            : mode === 'blank'
+              ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+              : 'bg-muted text-muted-foreground',
+        )}
+      >
+        {mode === 'demo' ? 'DEMO' : mode === 'blank' ? '空白' : '流程'}
+      </span>
 
       <span className="h-5 w-px bg-border" />
 
@@ -203,16 +225,30 @@ export function EditorToolbar({
 
       <button
         type="button"
-        className="flex size-7 items-center justify-center rounded border border-destructive/40 bg-background text-destructive hover:bg-destructive/10"
-        aria-label="重置流程"
-        title="重置流程"
+        className={iconButtonClass}
+        aria-label="新建空白流程"
+        title="新建空白流程（只有 start）"
         onClick={() => {
-          if (window.confirm('重置为功能演示流程？当前画布内容会被替换。')) {
+          if (window.confirm('新建空白流程？当前画布内容会被替换。')) {
+            actorRef.send({ type: 'FLOW_NEW' });
+          }
+        }}
+      >
+        <FilePlus2 className="size-3.5" />
+      </button>
+
+      <button
+        type="button"
+        className={iconButtonClass}
+        aria-label="加载演示流程"
+        title="加载演示流程"
+        onClick={() => {
+          if (window.confirm('加载演示流程？当前画布内容会被替换。')) {
             actorRef.send({ type: 'FLOW_RESET' });
           }
         }}
       >
-        <RotateCcw className="size-3.5" />
+        <Presentation className="size-3.5" />
       </button>
 
       <span className="h-5 w-px bg-border" />

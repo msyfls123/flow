@@ -225,7 +225,7 @@ export function RunPanel({
       setSnapshot(next);
       const context = next.context as {
         vars?: Record<string, unknown>;
-        meta?: { outcome?: string };
+        meta?: { outcome?: string; errorNodeId?: string };
       };
       editorRef.send({
         type: 'RUN_SNAPSHOT',
@@ -233,9 +233,15 @@ export function RunPanel({
         value: next.value,
         vars: context?.vars ?? {},
         outcome: context?.meta?.outcome,
+        errorNodeId: context?.meta?.errorNodeId,
       });
       if (next.status !== 'active') {
-        appendLog('status', `运行${statusLabel(next.status)}`);
+        appendLog(
+          'status',
+          context?.meta?.outcome === 'failure'
+            ? '运行失败'
+            : `运行${statusLabel(next.status)}`,
+        );
       }
     });
 
@@ -270,7 +276,10 @@ export function RunPanel({
 
   if (!open) return null;
 
-  const status = snapshot?.status ?? (session ? 'active' : undefined);
+  const status =
+    snapshot?.status === 'done' && snapshot.context.meta?.outcome === 'failure'
+      ? 'error'
+      : (snapshot?.status ?? (session ? 'active' : undefined));
   const events = waitEventNames(doc);
 
   const sendEvent = () => {
@@ -297,8 +306,10 @@ export function RunPanel({
       return;
     }
 
-    actorRef.current.send({ type: name, ...payload });
+    // Log before sending: XState processes the event synchronously and the
+    // entry hooks can append several state logs during `send`.
     appendLog('event', `↑ ${name} ${formatValue(payload)}`);
+    actorRef.current.send({ type: name, ...payload });
     setError(null);
   };
 
@@ -508,6 +519,8 @@ export function RunPanel({
               />
               <button
                 type="button"
+                aria-label="发送事件"
+                title="发送事件"
                 className={buttonClass}
                 disabled={!session}
                 onClick={sendEvent}

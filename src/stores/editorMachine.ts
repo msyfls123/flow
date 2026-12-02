@@ -21,7 +21,7 @@ import {
   type FlowNodeType,
   type VariableDef,
 } from '@/core/model';
-import { createDemoDocument } from '@/core/demo';
+import { createBlankDocument, createDemoDocument } from '@/core/demo';
 import { layoutFlow } from '@/core/layout';
 import { demoFlowRepository } from '@/core/persistence';
 import { validateConnection } from '@/core/validation';
@@ -35,6 +35,7 @@ export interface RunSnapshotView {
   value: unknown;
   vars: Record<string, unknown>;
   outcome?: string;
+  errorNodeId?: string;
   at: number;
 }
 
@@ -670,6 +671,7 @@ export const editorMachine = setup({
       TITLE_SET: types<{ title: string }>(),
       VARIABLES_SET: types<{ variables: VariableDef[] }>(),
       FLOW_RESET: types<{}>(),
+      FLOW_NEW: types<{}>(),
       FLOW_LAYOUT: types<{}>(),
       NODE_REPARENT: types<{
         nodeId: string;
@@ -685,6 +687,7 @@ export const editorMachine = setup({
         value: unknown;
         vars: Record<string, unknown>;
         outcome?: string;
+        errorNodeId?: string;
       }>(),
       RUN_CLEAR: types<{}>(),
       SAVE_SUCCESS: types<{ version: number; updatedAt: number }>(),
@@ -964,6 +967,27 @@ export const editorMachine = setup({
             context: {
               ...commitPatch(context, doc, `reset:${Date.now()}`),
               lastRun: undefined,
+              layoutRev: context.layoutRev + 1,
+            },
+          };
+        },
+
+        FLOW_NEW: ({ context }, enq) => {
+          const fresh = createBlankDocument({
+            id: context.doc.id,
+            version: context.doc.version,
+            now: Date.now(),
+          });
+          const doc = {
+            ...fresh,
+            meta: { ...fresh.meta, createdAt: context.doc.meta.createdAt },
+          };
+          schedulePersistenceSave(enq, doc);
+          return {
+            context: {
+              ...commitPatch(context, doc, `new:${Date.now()}`),
+              lastRun: undefined,
+              layoutRev: context.layoutRev + 1,
             },
           };
         },
@@ -1061,6 +1085,7 @@ export const editorMachine = setup({
               value: event.value,
               vars: event.vars,
               outcome: event.outcome,
+              errorNodeId: event.errorNodeId,
               at: Date.now(),
             },
           },

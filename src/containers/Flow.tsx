@@ -11,6 +11,10 @@ import {
 import { Inspector } from '@/components/canvas/Inspector';
 import { EditorToolbar } from '@/components/canvas/EditorToolbar';
 import { RunPanel } from '@/components/canvas/RunPanel';
+import {
+  collectActiveNodeIds,
+  RunHighlightProvider,
+} from '@/components/canvas/RunHighlight';
 import { edgeTypes } from '@/components/edges';
 import { nodeTypes } from '@/components/nodes';
 import {
@@ -104,6 +108,11 @@ export function Flow() {
   const hydrated = useEditorSelector((snapshot) => snapshot.context.hydrated);
   const layoutRev = useEditorSelector(
     (snapshot) => snapshot.context.layoutRev,
+  );
+  const lastRun = useEditorSelector((snapshot) => snapshot.context.lastRun);
+  const activeNodeIds = useMemo(
+    () => collectActiveNodeIds(lastRun?.value),
+    [lastRun?.value],
   );
   const { fitView, getIntersectingNodes } = useReactFlow<FlowNode, FlowEdge>();
   const [pendingConnection, setPendingConnection] =
@@ -244,6 +253,10 @@ export function Flow() {
   return (
     <div className="flex h-screen w-screen overflow-hidden bg-background">
       <div className="relative min-w-0 flex-1">
+        <RunHighlightProvider
+          activeIds={activeNodeIds}
+          errorNodeId={lastRun?.errorNodeId}
+        >
         <ReactFlow
           nodes={visible.nodes}
           edges={visible.edges}
@@ -350,6 +363,7 @@ export function Flow() {
             />
           </Panel>
         </ReactFlow>
+        </RunHighlightProvider>
 
         <RunPanel
           open={runOpen}

@@ -150,6 +150,37 @@ describe('layoutFlow', () => {
     }
   });
 
+  it('places a multi-parent merge below its deepest predecessor', () => {
+    const base = createDefaultDocument({ now: 0 });
+    const a = createNode('task', { x: 0, y: 0 });
+    const b = createNode('task', { x: 0, y: 0 });
+    const x = createNode('task', { x: 0, y: 0 });
+    const c = createNode('task', { x: 0, y: 0 });
+    const doc: FlowDocument = {
+      ...base,
+      nodes: [node(base, 'start'), a, b, x, c],
+      edges: [
+        edge('e1', 'start', a.id),
+        edge('e2', a.id, b.id),
+        edge('e3', b.id, c.id),
+        edge('e4', 'start', x.id),
+        edge('e5', x.id, c.id),
+      ],
+    };
+
+    const laidOut = layoutFlow(doc);
+    const bResult = node(laidOut, b.id);
+    const cResult = node(laidOut, c.id);
+    const verticalGap =
+      cResult.position.y - (bResult.position.y + heightOf(bResult));
+
+    // c's primary parent is x (rank 1), but its deepest predecessor is b
+    // (rank 2), so c must still be laid out one rank below b.
+    expect(verticalGap).toBeGreaterThanOrEqual(
+      laidOut.settings.layout.rankGap - 1,
+    );
+  });
+
   it('lays out nested subflow children inside the parent bounds', () => {
     const base = createDefaultDocument({ now: 0 });
     const subflow = {

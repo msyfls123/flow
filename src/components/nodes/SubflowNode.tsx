@@ -7,6 +7,7 @@ import {
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import type { FlowNode } from '@/core/model';
 import { useEditorActorRef, useEditorSelector } from '@/stores';
+import { useRunNodeVisual } from '@/components/canvas/RunHighlight';
 import { cn } from '@/lib/utils';
 import { NodeAddButton, NodeDeleteButton } from './NodeShell';
 
@@ -18,14 +19,40 @@ export function SubflowNode({ id, data, selected }: NodeProps<FlowNode>) {
         .length,
   );
   const collapsed = Boolean(data.ui?.collapsed);
+  const visual = useRunNodeVisual(id);
+  const active = visual === 'active';
+  const failed = visual === 'error';
 
   return (
     <div
       className={cn(
         'group pointer-events-none relative h-full w-full rounded-xl border-2 border-dashed border-violet-500/40 bg-violet-500/5 text-card-foreground shadow-sm',
         selected && 'border-violet-500 ring-2 ring-primary ring-offset-2 ring-offset-background',
+        active &&
+          'border-emerald-500 bg-emerald-500/5 ring-2 ring-emerald-500 ring-offset-2 ring-offset-background shadow-[0_0_24px_rgba(16,185,129,0.25)]',
+        failed &&
+          'border-destructive bg-destructive/5 ring-2 ring-destructive ring-offset-2 ring-offset-background shadow-[0_0_24px_rgba(239,68,68,0.25)]',
       )}
     >
+      {(active || failed) && (
+        <span
+          aria-label={failed ? '运行出错节点' : '当前运行节点'}
+          className="pointer-events-none absolute -right-1.5 -top-1.5 z-10 flex size-3 items-center justify-center"
+        >
+          <span
+            className={cn(
+              'absolute inline-flex size-3 animate-ping rounded-full opacity-60',
+              failed ? 'bg-red-400' : 'bg-emerald-400',
+            )}
+          />
+          <span
+            className={cn(
+              'relative inline-flex size-2 rounded-full',
+              failed ? 'bg-destructive' : 'bg-emerald-500',
+            )}
+          />
+        </span>
+      )}
       <div className="pointer-events-auto">
         <NodeResizer
           minWidth={240}

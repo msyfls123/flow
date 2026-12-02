@@ -216,12 +216,14 @@ function layoutLevel(
     .descendants()
     .filter((point) => point.data.node);
 
-  // d3.tree gives depth as a unit index with nodeSize([1, 1]). Replace it
-  // with the tallest/widest node at each depth so large subflows reserve the
-  // space they actually need without stretching the whole level.
+  // Use the DAG rank (longest path from a root) as the layer index instead of
+  // the hierarchy depth. A node with several parents may be attached to a
+  // shallower primary parent in the d3 tree; the rank keeps it below every
+  // predecessor, so merges do not land on the same layer as their sources.
+  const rankOf = (item: LayoutItem): number => rank.get(item.id) ?? 0;
   const depthSize = new Map<number, number>();
   for (const point of points) {
-    const depthIndex = point.depth - 1;
+    const depthIndex = rankOf(point.data);
     depthSize.set(
       depthIndex,
       Math.max(depthSize.get(depthIndex) ?? 0, crossSize(point.data)),
@@ -238,7 +240,7 @@ function layoutLevel(
 
   const raw = points.map((point) => {
     const item = point.data;
-    const depthIndex = point.depth - 1;
+    const depthIndex = rankOf(item);
     const crossStart = depthOffset.get(depthIndex) ?? 0;
     const x =
       direction === 'LR' ? crossStart : point.x - item.width / 2;

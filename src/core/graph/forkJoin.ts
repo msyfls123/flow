@@ -229,12 +229,15 @@ export function analyzeForkJoins(doc: FlowDocument): ForkJoinAnalysis {
     if (!isJoinNode(node)) continue;
     if (indegree(doc, node.id) < 2) continue;
     if (byJoin.has(node.id)) continue;
+    // An OR node without a fork is a plain merge point: any incoming branch
+    // continues. AND still requires a fork so every branch is accounted for.
+    if (node.type === 'logic-or') continue;
     diagnostics.push({
       code: 'E_JOIN_UNSUPPORTED',
       severity: 'error',
-      message: `AND/OR 节点 "${node.id}" 有多个输入，但没有对应的 fork 区域`,
+      message: `AND 节点 "${node.id}" 有多个输入，但没有对应的 fork 区域`,
       nodeId: node.id,
-      fix: '让这些输入来自同一个节点的多条无条件出边，或合并为一个入口',
+      fix: '让这些输入来自同一个节点的多条无条件出边，或改用 OR 合并/任务节点',
     });
   }
 

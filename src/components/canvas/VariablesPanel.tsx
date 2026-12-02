@@ -352,7 +352,11 @@ export function VariablesPanel({
         title="运行时 vars"
         hint={
           lastRun
-            ? `${statusLabel(lastRun.status)} · ${new Date(lastRun.at).toLocaleTimeString('zh-CN', {
+            ? `${statusLabel(
+                lastRun.status === 'done' && lastRun.outcome === 'failure'
+                  ? 'error'
+                  : lastRun.status,
+              )} · ${new Date(lastRun.at).toLocaleTimeString('zh-CN', {
                 hour: '2-digit',
                 minute: '2-digit',
                 second: '2-digit',

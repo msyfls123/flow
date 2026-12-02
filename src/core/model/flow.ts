@@ -54,6 +54,8 @@ export interface FlowContext {
     startedAt: number;
     step: number;
     outcome?: 'success' | 'failure';
+    /** Node that raised the last action/timeout error. */
+    errorNodeId?: string;
   };
 }
 

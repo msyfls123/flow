@@ -629,7 +629,10 @@ flowchart TB
 - 受控模式：节点、连线、viewport 全部来自 editor store，确保撤销重做与持久化一致。
 - 连线默认 `smoothstep`，运行中激活的边使用动画样式。
 - 画布空白处双击打开节点面板；右键空白处打开「粘贴 / 自动布局 / 导入」。
-- 「重置流程」加载内置 DEMO（`createDemoDocument`）：覆盖 fork/AND join、XOR、OR join、NOT、子流程、Demo 动作、变量与条件表达式，可直接运行到成功。
+- 工具栏区分两种起点：
+  - 「新建空白流程」（`createBlankDocument`）：只有一个 `start` 节点。
+  - 「加载演示流程」（`createDemoDocument`）：高分直接发布 → 邮件；低分直接不通过 → 站内通知；中间分进入人工复核，通过走发布+邮件、驳回走站内通知；通知分支经 OR 合并后按 `approved` 决定成功/失败。同时覆盖 fork/AND join、XOR、子流程、等待事件、Demo 动作与变量。
+  - 标题旁显示 `DEMO` / `空白` / `流程` 徽标。
 
 ### 6.2 节点 CRUD
 
@@ -690,7 +693,7 @@ flowchart TB
   2. **计算 rank**：在当前流程层级内用 Kahn 拓扑排序求最长路径 rank；遇到环时断开回边，被断开的边只参与渲染，不进入布局树。
   3. **选择主父节点**：每个非根节点只保留一个主父边，优先选择 rank 最小的前驱；平级时按边 `priority`、`edge.id`、源节点 ID 排序。其余入边作为 cross edge，不进入布局树。
   4. **构建层级**：由虚拟根 → `start` → 主父链构造 `LayoutNode` 树，调用 `d3.hierarchy()`。
-  5. **计算坐标**：`d3.tree().nodeSize([1, 1]).separation(...)`，`separation` 返回「两个节点各自半径 + `nodeGap`」，即按**节点自身实测尺寸**而非层内最大尺寸计算间距。深度方向不用 `d3.tree` 的 unit depth，而是按每层最大交叉轴尺寸累加 offset（`Σ 层高 + rankGap`），避免大 subflow 把整层兄弟间距撑大。
+  5. **计算坐标**：`d3.tree().nodeSize([1, 1]).separation(...)`，`separation` 返回「两个节点各自半径 + `nodeGap`」，即按**节点自身实测尺寸**而非层内最大尺寸计算间距。深度方向不用 `d3.tree` 的 unit depth，而是用 **DAG rank（最长路径）** 作为层索引，按每层最大交叉轴尺寸累加 offset（`Σ 层高 + rankGap`）。这样多父节点汇合时会落在所有前驱之后，不会因为主父较浅而与上游同层；同时避免大 subflow 把整层兄弟间距撑大。
   - 节点尺寸优先取 `node.width/height`，其次 `node.measured`（React Flow 上报的真实 DOM 尺寸），最后回退到按类型定义的默认值（`start/end` 64、`task` 72、逻辑节点 96、`subflow` 320×240）。逻辑节点默认高度需覆盖 true/false 分支 footer，否则会出现与下游节点重叠。
   6. **处理合并与交叉**：cross edge 不参与重叠消解，允许交叉；如需更整洁，可对同一 rank 的 merge 节点做一次横向平移后处理。
   7. **连通分量**：多个连通分量分别布局后装箱排列，分量间留 `componentGap`。
@@ -757,6 +760,8 @@ const points = tree<LayoutNode>()
   - **运行**：输入变量、启动/取消、事件时间线、当前状态高亮、审批操作。
 - 画布节点在运行时显示状态环：`running`、`waiting`、`succeeded`、`failed`、`skipped`。
 - 运行中的边显示流动动画；走过的路径保留高亮，可一键清除。
+- 画布高亮当前状态节点：嵌套子流程会同时高亮父容器与内部状态；运行完成后高亮最终节点，重新运行/重置流程时清除。
+- 运行出错时高亮出错节点：invoke 失败会把 `meta.errorNodeId` 写入 context，画布用红色边框/指示点标记；RunPanel 状态显示为失败。
 
 ### 6.10 变量查看与表达式辅助
 
@@ -902,7 +907,7 @@ export interface Diagnostic {
 | `E_PORT_TYPE` | error | 端口类型不兼容 |
 | `E_FANIN_LOGIC` | error | `logic-not` / `logic-xor` 入边过多 |
 | `E_FANOUT_AMBIGUOUS` | error | 多条无条件出边，但没有形成合法 fork/join |
-| `E_JOIN_UNSUPPORTED` | error | AND/OR 多入边没有对应的 fork 区域 |
+| `E_JOIN_UNSUPPORTED` | error | AND 多入边没有对应的 fork 区域（OR 可作为合并点） |
 | `E_XOR_CONDITION_MISSING` | error | XOR 分支缺少条件 |
 | `E_XOR_ELSE_MISSING` | error | XOR 缺少 else |
 | `E_XOR_CONDITION_DUPLICATE` | error | XOR 条件重复 |
@@ -922,6 +927,9 @@ export interface Diagnostic {
 
 1. **条件组合器**：只有 1 条入边时，读取 context 中的变量或上游产物，计算 `gate.operands`，再从 `true` / `false`（或 XOR 分支）继续。
 2. **fork/join 汇合点**：AND/OR 节点有多条入边时，作为 join 使用。一个节点的多条**无条件** `out` 出边视为 fork；AND join 会等所有分支完成后再继续，OR join 任一分支完成即继续。
+
+   - **AND join 必须有对应的 fork 区域**，否则报 `E_JOIN_UNSUPPORTED`。
+   - **OR 多入边允许没有 fork**，作为互斥分支的合并点：任意入边到达即继续。
 
 当前 fork/join 采用**确定性串行调度**：AND 会依次执行每条分支再进入 join，OR 只执行优先级最高的一条分支。它不是真正的并发执行，但满足“所有分支完成再继续”（AND）和“任一分支完成即继续”（OR）的语义。真正的并发执行仍留给 v2 的 `parallel` 区域。
 
@@ -1360,9 +1368,12 @@ export interface ActionEnv {
 export type ActionRegistry = Map<string, ActionDefinition>;
 ```
 
-- 注册表在启动时构建：`ActionRegistry`。
-- Inspector 通过 `zod-to-json-schema` 渲染表单；保存时用同一 schema 校验。
-- 未注册的 `type` 在 Demo 中显示不可用，在 Cloud 中编译报 `E_ACTION_CONFIG`。
+- 注册表在启动时构建：`ActionRegistry`，实现在 `src/core/actions`；内置动作 + 自定义注册项合并。
+- 每个动作同时提供 Zod `schema`（校验）和 `fields` 元数据（Inspector 表单），避免运行时依赖 `zod-to-json-schema`。
+- 未注册的 `type`、可用性不匹配、配置非法都会在编译前报 `E_ACTION_CONFIG`；未注册动作在 Demo 中同样拒绝执行。
+- Inspector 的「执行模式」支持 `instant / invoke / wait`；`invoke` 提供动作选择、配置字段、输出写入、`when` 与重试策略，`wait` 支持事件/人工/延时。
+- `instant` 的「+」提供步骤类型菜单：`data.set`（设置变量）和 `data.template`（模板字符串）。
+- `invoke` 动作选择器只列出异步动作；`data.set` / `data.template` / `data.validate` 等同步动作只能用于 `instant` 步骤。
 
 ### 10.2 内置动作
 
@@ -1379,6 +1390,8 @@ export type ActionRegistry = Map<string, ActionDefinition>;
 | `data.validate` | data | both | `{ valid, errors }` | 使用 Zod schema 校验上下文 |
 
 人工审批不是普通 action，而是 `wait.kind = 'human'`；这样它天然映射为 XState 的等待状态，而不是阻塞一个 Promise。
+
+> M4 已实现：内置动作注册表与 Demo 实现、任务节点执行模式编辑、事件/人工/延时等待、事件载荷写入 `vars`、重试退避；内置 DEMO 的人工复核分支可直接在 RunPanel 发送 `APPROVED` / `REJECTED`。
 
 > Cloudflare Email Routing 的 `send_email` 绑定只能发往已验证的目标地址。如果需要向任意收件人发送审批邮件，应改用 Resend 等邮件 provider，并通过 `RESEND_API_KEY` 注入。
 
@@ -2178,7 +2191,7 @@ src/
 | M1 编辑体验 | CRUD、端口拖拽、连接校验、撤销重做、Inspector | 需求 1、4 验收通过 |
 | M2 嵌套 | subflow 容器、拖入/解组、折叠、内部 start/end、d3.hierarchy 自动布局 | 需求 2 验收通过 |
 | M3 编译 | `compileFlow`、逻辑节点、fork/join、导出 XState config、Demo 运行、内置演示流程 | 需求 5 与「直接作为配置」验收通过 · **已实现** |
-| M4 动作 | 动作注册表、内置动作、Demo mock、运行时间线 | 需求 3 的 Demo 部分验收通过 |
+| M4 动作 | 动作注册表、内置动作、Demo mock、运行时间线 | 需求 3 的 Demo 部分验收通过 · **已实现** |
 | M5 云端持久化 | Auth 适配、FlowDO、D1 索引、R2、API | 需求 6 的标准版保存/列表验收通过 |
 | M6 服务端运行 | RunDO、持久化 clock、审批邮件、事件 API | 人工审批闭环验收通过 |
 | M7 收尾 | 性能、可访问性、错误处理、文档、E2E | 质量门禁全绿 |

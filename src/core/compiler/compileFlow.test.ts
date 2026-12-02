@@ -323,6 +323,51 @@ describe('compileFlow', () => {
     expect(snapshot.context.vars.b).toBeUndefined();
   });
 
+  it('uses OR as a merge point for mutually exclusive branches', () => {
+    const make = (flag: boolean) => {
+      const doc = documentWith(
+        [
+          makeNode('start', 'start'),
+          makeNode('logic-xor', 'check', {
+            gate: {
+              operands: [],
+              branches: [
+                { key: 'a', label: 'A' },
+                { key: 'b', label: 'B' },
+              ],
+            },
+          }),
+          makeNode('task', 'a'),
+          makeNode('task', 'b'),
+          makeNode('logic-or', 'merge', { gate: { operands: [] } }),
+          makeNode('end', 'end', {
+            execution: { kind: 'final', outcome: 'success' },
+          }),
+        ],
+        [
+          makeEdge('e1', 'start', 'check'),
+          {
+            ...makeEdge('e2', 'check', 'a', 'out:branch:a'),
+            data: { condition: 'vars.flag == true', priority: 0 },
+          },
+          {
+            ...makeEdge('e3', 'check', 'b', 'out:branch:b'),
+            data: { condition: 'vars.flag == false', priority: 1 },
+          },
+          makeEdge('e4', 'check', 'b', 'out:else'),
+          makeEdge('e5', 'a', 'merge'),
+          makeEdge('e6', 'b', 'merge'),
+          makeEdge('e7', 'merge', 'end', 'out:true'),
+        ],
+      );
+      doc.variables = [{ key: 'flag', type: 'boolean', defaultValue: flag }];
+      return doc;
+    };
+
+    expect(run(make(true)).value).toBe('end');
+    expect(run(make(false)).value).toBe('end');
+  });
+
   it('rejects unconditional fan-out without a join', () => {
     const doc = documentWith(
       [
@@ -349,6 +394,90 @@ describe('compileFlow', () => {
       diagnostics.some((item) => item.code === 'E_FANOUT_AMBIGUOUS'),
     ).toBe(true);
     expect(compileFlow(doc).ok).toBe(false);
+  });
+
+  it('waits for an event and writes the event into vars', () => {
+    const doc = documentWith(
+      [
+        makeNode('start', 'start'),
+        makeNode('task', 'wait', {
+          execution: {
+            kind: 'wait',
+            wait: {
+              kind: 'event',
+              events: [{ name: 'APPROVED', assignTo: 'decision' }],
+            },
+          },
+        }),
+        makeNode('end', 'end', {
+          execution: { kind: 'final', outcome: 'success' },
+        }),
+      ],
+      [
+        makeEdge('e1', 'start', 'wait'),
+        makeEdge('e2', 'wait', 'end', 'out:event:APPROVED'),
+      ],
+    );
+
+    const result = compileFlow(doc);
+    expect(result.ok).toBe(true);
+    const actor = createActor(result.machine!);
+    actor.start();
+    expect(actor.getSnapshot().value).toBe('wait');
+
+    actor.send({ type: 'APPROVED', reviewer: 'alice' });
+    const snapshot = actor.getSnapshot();
+    expect(snapshot.status).toBe('done');
+    expect(snapshot.value).toBe('end');
+    expect(snapshot.context.vars.decision).toMatchObject({
+      type: 'APPROVED',
+      reviewer: 'alice',
+    });
+  });
+
+  it('records the failing invoke node in context.meta', async () => {
+    const doc = documentWith(
+      [
+        makeNode('start', 'start'),
+        makeNode('task', 'task', {
+          execution: {
+            kind: 'invoke',
+            invoke: {
+              id: 'run',
+              type: 'ai.complete',
+              config: { prompt: 'x', demoError: 'boom' },
+            },
+          },
+        }),
+        makeNode('end', 'end', {
+          execution: { kind: 'final', outcome: 'success' },
+        }),
+      ],
+      [makeEdge('e1', 'start', 'task'), makeEdge('e2', 'task', 'end')],
+    );
+
+    const result = compileFlow(doc);
+    expect(result.ok).toBe(true);
+    const actor = createActor(result.machine!);
+    const terminal = new Promise<{
+      status: string;
+      value: unknown;
+      context: { meta: { outcome?: string; errorNodeId?: string } };
+    }>((resolve) => {
+      const subscription = actor.subscribe((snapshot) => {
+        if (snapshot.status !== 'active') {
+          subscription.unsubscribe();
+          resolve(snapshot as never);
+        }
+      });
+    });
+    actor.start();
+
+    const snapshot = await terminal;
+    expect(snapshot.status).toBe('done');
+    expect(snapshot.value).toBe('__error');
+    expect(snapshot.context.meta.outcome).toBe('failure');
+    expect(snapshot.context.meta.errorNodeId).toBe('task');
   });
 
   it('compiles nested subflows as compound states', () => {

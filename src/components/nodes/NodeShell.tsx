@@ -3,6 +3,7 @@ import { Handle, Position } from '@xyflow/react';
 import { Plus, Trash2 } from 'lucide-react';
 import { getHandles } from '@/core/model';
 import { useEditorActorRef, useEditorSelector } from '@/stores';
+import { useRunNodeVisual } from '@/components/canvas/RunHighlight';
 import { cn } from '@/lib/utils';
 
 type NodeTone = 'emerald' | 'rose' | 'blue' | 'violet' | 'amber' | 'slate';
@@ -108,6 +109,10 @@ export function NodeShell({
   addHandle,
   children,
 }: NodeShellProps) {
+  const visual = useRunNodeVisual(id);
+  const active = visual === 'active';
+  const failed = visual === 'error';
+
   return (
     <div
       className={cn(
@@ -115,8 +120,31 @@ export function NodeShell({
         compact ? 'w-[140px]' : 'w-[190px]',
         dashed && 'border-dashed',
         selected && 'ring-2 ring-primary ring-offset-2 ring-offset-background',
+        active &&
+          'border-emerald-500 ring-2 ring-emerald-500 ring-offset-2 ring-offset-background shadow-[0_0_24px_rgba(16,185,129,0.25)]',
+        failed &&
+          'border-destructive ring-2 ring-destructive ring-offset-2 ring-offset-background shadow-[0_0_24px_rgba(239,68,68,0.25)]',
       )}
     >
+      {(active || failed) && (
+        <span
+          aria-label={failed ? '运行出错节点' : '当前运行节点'}
+          className="pointer-events-none absolute -right-1.5 -top-1.5 flex size-3 items-center justify-center"
+        >
+          <span
+            className={cn(
+              'absolute inline-flex size-3 animate-ping rounded-full opacity-60',
+              failed ? 'bg-red-400' : 'bg-emerald-400',
+            )}
+          />
+          <span
+            className={cn(
+              'relative inline-flex size-2 rounded-full',
+              failed ? 'bg-destructive' : 'bg-emerald-500',
+            )}
+          />
+        </span>
+      )}
       {showTarget && (
         <Handle
           type="target"

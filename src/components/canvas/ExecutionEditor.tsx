@@ -1,0 +1,907 @@
+import { useState } from 'react';
+import { Plus, Trash2 } from 'lucide-react';
+import {
+  defaultActionRegistry,
+  listActions,
+  validateActionStep,
+  type ActionDefinition,
+  type ActionField,
+} from '@/core/actions';
+import type {
+  ActionStep,
+  FlowNode,
+  FlowNodeData,
+  NodeExecution,
+  WaitSpec,
+} from '@/core/model';
+
+const fieldClass =
+  'w-full rounded border border-border bg-background px-2 py-1.5 text-sm outline-none focus:border-ring';
+const smallFieldClass =
+  'w-full rounded border border-border bg-background px-1.5 py-1 text-[11px] outline-none focus:border-ring';
+const labelClass = 'mb-1 block text-[11px] font-medium text-muted-foreground';
+
+function literalText(value: unknown): string {
+  if (value === undefined) return '';
+  if (typeof value === 'string') return value;
+  try {
+    return JSON.stringify(value);
+  } catch {
+    return String(value);
+  }
+}
+
+function parseLiteral(text: string): unknown {
+  if (text.trim() === '') return '';
+  try {
+    return JSON.parse(text);
+  } catch {
+    return text;
+  }
+}
+
+function defaultConfig(definition: ActionDefinition): Record<string, unknown> {
+  const config: Record<string, unknown> = {};
+  for (const field of definition.fields) {
+    if (field.defaultValue !== undefined) {
+      config[field.key] = field.defaultValue;
+    }
+  }
+  return config;
+}
+
+function defaultInvokeStep(): ActionStep {
+  const definition = defaultActionRegistry.get('ai.complete');
+  return {
+    id: 'action',
+    type: 'ai.complete',
+    config: definition ? defaultConfig(definition) : {},
+  };
+}
+
+function defaultWait(): WaitSpec {
+  return {
+    kind: 'event',
+    events: [{ name: 'CONTINUE', label: '继续' }],
+    timeoutMs: 60_000,
+  };
+}
+
+function ActionFieldInput({
+  field,
+  value,
+  onChange,
+}: {
+  field: ActionField;
+  value: unknown;
+  onChange: (value: unknown) => void;
+}) {
+  if (field.type === 'boolean') {
+    return (
+      <label className="flex items-center gap-2 text-[11px]">
+        <input
+          type="checkbox"
+          checked={Boolean(value)}
+          onChange={(event) => onChange(event.target.checked)}
+        />
+        {field.label}
+      </label>
+    );
+  }
+
+  if (field.type === 'select') {
+    return (
+      <select
+        className={smallFieldClass}
+        aria-label={field.label}
+        value={String(value ?? '')}
+        onChange={(event) => onChange(event.target.value)}
+      >
+        {field.options?.map((option) => (
+          <option key={option.value} value={option.value}>
+            {option.label}
+          </option>
+        ))}
+      </select>
+    );
+  }
+
+  if (field.type === 'textarea') {
+    return (
+      <textarea
+        className={`${smallFieldClass} font-mono`}
+        aria-label={field.label}
+        rows={2}
+        placeholder={field.placeholder}
+        value={String(value ?? '')}
+        onChange={(event) => onChange(event.target.value)}
+      />
+    );
+  }
+
+  if (field.type === 'number') {
+    return (
+      <input
+        type="number"
+        className={smallFieldClass}
+        aria-label={field.label}
+        placeholder={field.placeholder}
+        value={value === undefined || value === null ? '' : String(value)}
+        onChange={(event) =>
+          onChange(
+            event.target.value === '' ? undefined : Number(event.target.value),
+          )
+        }
+      />
+    );
+  }
+
+  if (field.type === 'tags') {
+    return (
+      <input
+        className={smallFieldClass}
+        aria-label={field.label}
+        placeholder={field.placeholder}
+        value={Array.isArray(value) ? value.join(', ') : String(value ?? '')}
+        onChange={(event) =>
+          onChange(
+            event.target.value
+              .split(',')
+              .map((item) => item.trim())
+              .filter(Boolean),
+          )
+        }
+      />
+    );
+  }
+
+  return (
+    <input
+      className={smallFieldClass}
+      aria-label={field.label}
+      placeholder={field.placeholder}
+      value={String(value ?? '')}
+      onChange={(event) => onChange(event.target.value)}
+    />
+  );
+}
+
+function ActionConfigForm({
+  definition,
+  config,
+  onChange,
+}: {
+  definition: ActionDefinition;
+  config: Record<string, unknown>;
+  onChange: (config: Record<string, unknown>) => void;
+}) {
+  if (definition.fields.length === 0) {
+    return (
+      <p className="text-[10px] text-muted-foreground">
+        该动作没有额外配置。
+      </p>
+    );
+  }
+
+  return (
+    <div className="space-y-1.5">
+      {definition.fields.map((field) => (
+        <div key={field.key}>
+          {field.type !== 'boolean' && (
+            <div className="text-[10px] text-muted-foreground">
+              {field.label}
+              {field.description && (
+                <span className="ml-1 opacity-70">· {field.description}</span>
+              )}
+            </div>
+          )}
+          <ActionFieldInput
+            field={field}
+            value={config[field.key]}
+            onChange={(value) =>
+              onChange({ ...config, [field.key]: value })
+            }
+          />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function InstantSteps({
+  steps,
+  onChange,
+}: {
+  steps: ActionStep[];
+  onChange: (steps: ActionStep[]) => void;
+}) {
+  const [menu, setMenu] = useState<{ left: number; top: number } | null>(null);
+
+  const addStep = (type: 'data.set' | 'data.template') => {
+    const prefix = type === 'data.set' ? 'set' : 'template';
+    let index = steps.length + 1;
+    while (steps.some((step) => step.id === `${prefix}${index}`)) {
+      index += 1;
+    }
+    onChange([
+      ...steps,
+      {
+        id: `${prefix}${index}`,
+        type,
+        config: type === 'data.set' ? { value: '' } : { template: '' },
+        assignTo: '',
+      },
+    ]);
+    setMenu(null);
+  };
+
+  return (
+    <div>
+      <div className="flex items-center justify-between">
+        <div className={labelClass}>写入变量（按顺序执行）</div>
+        <button
+          type="button"
+          aria-label="添加步骤"
+          title="添加步骤"
+          className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+          onClick={(event) => {
+            if (menu) {
+              setMenu(null);
+              return;
+            }
+            const rect = event.currentTarget.getBoundingClientRect();
+            setMenu({
+              left: Math.max(8, Math.min(rect.right - 192, window.innerWidth - 200)),
+              top: Math.min(rect.bottom + 4, window.innerHeight - 120),
+            });
+          }}
+        >
+          <Plus className="size-3.5" />
+        </button>
+      </div>
+
+      {menu && (
+        <>
+          <div
+            className="fixed inset-0 z-40"
+            onClick={() => setMenu(null)}
+          />
+          <div
+            className="fixed z-50 w-48 rounded-md border bg-card p-1 text-card-foreground shadow-xl"
+            style={menu}
+          >
+            <button
+              type="button"
+              className="flex w-full items-center justify-between gap-2 rounded px-2 py-1 text-left text-[11px] hover:bg-muted"
+              onClick={() => addStep('data.set')}
+            >
+              设置变量
+              <code className="font-mono text-[10px] text-muted-foreground">
+                data.set
+              </code>
+            </button>
+            <button
+              type="button"
+              className="flex w-full items-center justify-between gap-2 rounded px-2 py-1 text-left text-[11px] hover:bg-muted"
+              onClick={() => addStep('data.template')}
+            >
+              模板字符串
+              <code className="font-mono text-[10px] text-muted-foreground">
+                data.template
+              </code>
+            </button>
+          </div>
+        </>
+      )}
+
+      <div className="mt-1 space-y-2">
+        {steps.length === 0 && (
+          <p className="text-[10px] text-muted-foreground">
+            暂无写入步骤。添加后，节点进入时会按顺序写入 vars。
+          </p>
+        )}
+        {steps.map((step) => (
+          <div
+            key={step.id}
+            className="space-y-1 rounded border border-border bg-muted/20 p-1.5"
+          >
+            <div className="flex items-center justify-between">
+              <span className="font-mono text-[10px] text-muted-foreground">
+                {step.type}
+              </span>
+              <button
+                type="button"
+                aria-label={`删除步骤 ${step.id}`}
+                title="删除步骤"
+                className="rounded p-0.5 text-destructive hover:bg-destructive/10"
+                onClick={() =>
+                  onChange(steps.filter((item) => item.id !== step.id))
+                }
+              >
+                <Trash2 className="size-3" />
+              </button>
+            </div>
+            <input
+              aria-label="写入路径"
+              className={`${smallFieldClass} font-mono`}
+              placeholder={`默认 vars.${step.id}`}
+              value={step.assignTo ?? ''}
+              onChange={(event) =>
+                onChange(
+                  steps.map((item) =>
+                    item.id === step.id
+                      ? { ...item, assignTo: event.target.value || undefined }
+                      : item,
+                  ),
+                )
+              }
+            />
+            <input
+              aria-label="步骤条件"
+              className={`${smallFieldClass} font-mono`}
+              placeholder="执行条件（可选），例如 vars.ready"
+              value={step.when ?? ''}
+              onChange={(event) =>
+                onChange(
+                  steps.map((item) =>
+                    item.id === step.id
+                      ? { ...item, when: event.target.value || undefined }
+                      : item,
+                  ),
+                )
+              }
+            />
+            {step.type === 'data.template' ? (
+              <textarea
+                aria-label="模板"
+                className={`${smallFieldClass} font-mono`}
+                rows={2}
+                placeholder="例如 {{ vars.topic }}"
+                value={String(step.config?.template ?? '')}
+                onChange={(event) =>
+                  onChange(
+                    steps.map((item) =>
+                      item.id === step.id
+                        ? {
+                            ...item,
+                            config: {
+                              ...item.config,
+                              template: event.target.value,
+                            },
+                          }
+                        : item,
+                    ),
+                  )
+                }
+              />
+            ) : step.type === 'data.set' ? (
+              <input
+                aria-label="写入值"
+                className={`${smallFieldClass} font-mono`}
+                placeholder="JSON 或文本"
+                value={literalText(step.config?.value)}
+                onChange={(event) =>
+                  onChange(
+                    steps.map((item) =>
+                      item.id === step.id
+                        ? {
+                            ...item,
+                            config: {
+                              ...item.config,
+                              value: parseLiteral(event.target.value),
+                            },
+                          }
+                        : item,
+                    ),
+                  )
+                }
+              />
+            ) : null}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function InvokeEditor({
+  execution,
+  onChange,
+}: {
+  execution: Extract<NodeExecution, { kind: 'invoke' }>;
+  onChange: (execution: NodeExecution) => void;
+}) {
+  const step = execution.invoke;
+  const definition = defaultActionRegistry.get(step.type);
+  const options = listActions(defaultActionRegistry).filter(
+    (item) => item.availability !== 'cloud' && !item.sync,
+  );
+  const currentUnavailable =
+    definition && !options.some((item) => item.type === definition.type);
+  const validation = validateActionStep(step, {
+    mode: 'demo',
+    requireAsync: true,
+  });
+
+  return (
+    <div className="space-y-2">
+      <div>
+        <div className={labelClass}>异步动作</div>
+        <select
+          className={smallFieldClass}
+          aria-label="异步动作"
+          value={step.type}
+          onChange={(event) => {
+            const next = defaultActionRegistry.get(event.target.value);
+            onChange({
+              ...execution,
+              invoke: {
+                ...step,
+                type: event.target.value,
+                config: next ? defaultConfig(next) : {},
+              },
+            });
+          }}
+        >
+          {currentUnavailable && definition && (
+            <option value={definition.type} disabled>
+              {definition.label} · {definition.type}
+              （{definition.sync ? '同步动作，不可用于 invoke' : '当前不可用'}）
+            </option>
+          )}
+          {options.map((item) => (
+            <option key={item.type} value={item.type}>
+              {item.label} · {item.type}
+            </option>
+          ))}
+        </select>
+      </div>
+
+      {definition && (
+        <ActionConfigForm
+          definition={definition}
+          config={(step.config ?? {}) as Record<string, unknown>}
+          onChange={(config) =>
+            onChange({
+              ...execution,
+              invoke: { ...step, config },
+            })
+          }
+        />
+      )}
+
+      <div>
+        <div className={labelClass}>输出写入 vars</div>
+        <input
+          className={`${smallFieldClass} font-mono`}
+          aria-label="输出写入 vars"
+          placeholder={`默认 vars.<nodeId>`}
+          value={step.assignTo ?? ''}
+          onChange={(event) =>
+            onChange({
+              ...execution,
+              invoke: {
+                ...step,
+                assignTo: event.target.value || undefined,
+              },
+            })
+          }
+        />
+      </div>
+
+      <div className="flex items-center justify-between">
+        <label className="flex items-center gap-2 text-[11px]">
+          <input
+            type="checkbox"
+            checked={Boolean(execution.retry)}
+            onChange={(event) =>
+              onChange({
+                ...execution,
+                retry: event.target.checked
+                  ? { maxAttempts: 3, backoffMs: 1000, factor: 2 }
+                  : undefined,
+              })
+            }
+          />
+          启用重试
+        </label>
+      </div>
+      {execution.retry && (
+        <div className="grid grid-cols-3 gap-1">
+          <input
+            type="number"
+            aria-label="最大尝试次数"
+            className={smallFieldClass}
+            value={execution.retry.maxAttempts}
+            onChange={(event) =>
+              onChange({
+                ...execution,
+                retry: {
+                  ...execution.retry!,
+                  maxAttempts: Math.max(1, Number(event.target.value) || 1),
+                },
+              })
+            }
+          />
+          <input
+            type="number"
+            aria-label="退避毫秒"
+            className={smallFieldClass}
+            value={execution.retry.backoffMs}
+            onChange={(event) =>
+              onChange({
+                ...execution,
+                retry: {
+                  ...execution.retry!,
+                  backoffMs: Math.max(0, Number(event.target.value) || 0),
+                },
+              })
+            }
+          />
+          <input
+            type="number"
+            aria-label="退避倍数"
+            className={smallFieldClass}
+            value={execution.retry.factor ?? 2}
+            onChange={(event) =>
+              onChange({
+                ...execution,
+                retry: {
+                  ...execution.retry!,
+                  factor: Math.max(1, Number(event.target.value) || 1),
+                },
+              })
+            }
+          />
+        </div>
+      )}
+
+      {!validation.ok && (
+        <p className="text-[10px] text-destructive">{validation.message}</p>
+      )}
+    </div>
+  );
+}
+
+function WaitEditor({
+  execution,
+  onChange,
+}: {
+  execution: Extract<NodeExecution, { kind: 'wait' }>;
+  onChange: (execution: NodeExecution) => void;
+}) {
+  const wait = execution.wait;
+
+  const changeWait = (next: WaitSpec) =>
+    onChange({ ...execution, wait: next });
+
+  return (
+    <div className="space-y-2">
+      <div>
+        <div className={labelClass}>等待方式</div>
+        <select
+          className={smallFieldClass}
+          aria-label="等待方式"
+          value={wait.kind}
+          onChange={(event) => {
+            const kind = event.target.value as WaitSpec['kind'];
+            if (kind === 'delay') {
+              changeWait({ kind: 'delay', durationMs: 5000 });
+            } else {
+              const existingEvents =
+                wait.kind === 'delay'
+                  ? [{ name: 'CONTINUE', label: '继续' }]
+                  : wait.events;
+              const existingTimeout =
+                wait.kind === 'delay' ? undefined : wait.timeoutMs;
+              changeWait(
+                kind === 'human'
+                  ? {
+                      kind: 'human',
+                      prompt: '',
+                      events: existingEvents,
+                      timeoutMs: existingTimeout,
+                    }
+                  : {
+                      kind: 'event',
+                      events: existingEvents,
+                      timeoutMs: existingTimeout,
+                    },
+              );
+            }
+          }}
+        >
+          <option value="event">等待事件</option>
+          <option value="human">等待人工反馈</option>
+          <option value="delay">延时</option>
+        </select>
+      </div>
+
+      {wait.kind === 'delay' ? (
+        <div>
+          <div className={labelClass}>延时 (ms)</div>
+          <input
+            type="number"
+            aria-label="延时毫秒"
+            className={smallFieldClass}
+            value={wait.durationMs}
+            onChange={(event) =>
+              changeWait({
+                kind: 'delay',
+                durationMs: Math.max(0, Number(event.target.value) || 0),
+              })
+            }
+          />
+        </div>
+      ) : (
+        <>
+          {wait.kind === 'human' && (
+            <>
+              <div>
+                <div className={labelClass}>提示</div>
+                <textarea
+                  className={smallFieldClass}
+                  aria-label="人工提示"
+                  rows={2}
+                  value={wait.prompt}
+                  onChange={(event) =>
+                    changeWait({ ...wait, prompt: event.target.value })
+                  }
+                />
+              </div>
+              <div>
+                <div className={labelClass}>处理人</div>
+                <input
+                  className={smallFieldClass}
+                  aria-label="处理人"
+                  value={wait.assignee ?? ''}
+                  onChange={(event) =>
+                    changeWait({
+                      ...wait,
+                      assignee: event.target.value || undefined,
+                    })
+                  }
+                />
+              </div>
+            </>
+          )}
+
+          <div>
+            <div className="flex items-center justify-between">
+              <div className={labelClass}>事件</div>
+              <button
+                type="button"
+                aria-label="添加等待事件"
+                className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+                onClick={() => {
+                  let index = wait.events.length + 1;
+                  while (
+                    wait.events.some((event) => event.name === `EVENT_${index}`)
+                  ) {
+                    index += 1;
+                  }
+                  changeWait({
+                    ...wait,
+                    events: [
+                      ...wait.events,
+                      { name: `EVENT_${index}`, label: `事件 ${index}` },
+                    ],
+                  });
+                }}
+              >
+                <Plus className="size-3" />
+              </button>
+            </div>
+            <div className="space-y-1">
+              {wait.events.map((event) => (
+                <div
+                  key={event.name}
+                  className="space-y-1 rounded border border-border/60 p-1"
+                >
+                  <div className="flex items-center gap-1">
+                    <input
+                      className={smallFieldClass}
+                      aria-label="事件名"
+                      placeholder="事件名"
+                      value={event.name}
+                      onChange={(changeEvent) =>
+                        changeWait({
+                          ...wait,
+                          events: wait.events.map((item) =>
+                            item.name === event.name
+                              ? { ...item, name: changeEvent.target.value }
+                              : item,
+                          ),
+                        })
+                      }
+                    />
+                    <button
+                      type="button"
+                      aria-label={`删除事件 ${event.name}`}
+                      className="rounded p-0.5 text-destructive hover:bg-destructive/10"
+                      onClick={() =>
+                        changeWait({
+                          ...wait,
+                          events: wait.events.filter(
+                            (item) => item.name !== event.name,
+                          ),
+                        })
+                      }
+                    >
+                      <Trash2 className="size-3" />
+                    </button>
+                  </div>
+                  <div className="flex items-center gap-1">
+                    <input
+                      className={smallFieldClass}
+                      aria-label="事件标签"
+                      placeholder="标签"
+                      value={event.label ?? ''}
+                      onChange={(changeEvent) =>
+                        changeWait({
+                          ...wait,
+                          events: wait.events.map((item) =>
+                            item.name === event.name
+                              ? { ...item, label: changeEvent.target.value }
+                              : item,
+                          ),
+                        })
+                      }
+                    />
+                    <input
+                      className={`${smallFieldClass} font-mono`}
+                      aria-label="事件写入路径"
+                      placeholder="写入 vars"
+                      value={event.assignTo ?? ''}
+                      onChange={(changeEvent) =>
+                        changeWait({
+                          ...wait,
+                          events: wait.events.map((item) =>
+                            item.name === event.name
+                              ? {
+                                  ...item,
+                                  assignTo: changeEvent.target.value || undefined,
+                                }
+                              : item,
+                          ),
+                        })
+                      }
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <div className={labelClass}>超时 (ms，留空不超时)</div>
+            <input
+              type="number"
+              aria-label="等待超时"
+              className={smallFieldClass}
+              value={wait.timeoutMs ?? ''}
+              onChange={(event) =>
+                changeWait({
+                  ...wait,
+                  timeoutMs:
+                    event.target.value === ''
+                      ? undefined
+                      : Math.max(0, Number(event.target.value) || 0),
+                })
+              }
+            />
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Configures a task node's execution mode: instant writes, a single async
+ * action with retries, or a wait state (event / human / delay).
+ */
+export function ExecutionEditor({
+  node,
+  update,
+}: {
+  node: FlowNode;
+  update: (data: Partial<FlowNodeData>) => void;
+}) {
+  const execution: NodeExecution = node.data.execution ?? {
+    kind: 'instant',
+    steps: [],
+  };
+
+  const changeKind = (kind: NodeExecution['kind']) => {
+    if (kind === execution.kind) return;
+    if (kind === 'instant') {
+      update({ execution: { kind: 'instant', steps: [] } });
+    } else if (kind === 'invoke') {
+      update({
+        execution: {
+          kind: 'invoke',
+          steps: [],
+          invoke: defaultInvokeStep(),
+        },
+      });
+    } else if (kind === 'wait') {
+      update({ execution: { kind: 'wait', wait: defaultWait() } });
+    } else {
+      update({
+        execution: { kind: 'final', outcome: 'success' },
+      });
+    }
+  };
+
+  return (
+    <div className="space-y-3 rounded border bg-muted/20 p-2">
+      <div>
+        <div className={labelClass}>执行模式</div>
+        <select
+          className={smallFieldClass}
+          aria-label="执行模式"
+          value={execution.kind}
+          onChange={(event) =>
+            changeKind(event.target.value as NodeExecution['kind'])
+          }
+        >
+          <option value="instant">即时 / 写变量</option>
+          <option value="invoke">异步动作</option>
+          <option value="wait">等待（事件 / 人工 / 延时）</option>
+        </select>
+      </div>
+
+      {execution.kind === 'instant' && (
+        <InstantSteps
+          steps={execution.steps ?? []}
+          onChange={(steps) =>
+            update({ execution: { ...execution, steps } })
+          }
+        />
+      )}
+
+      {execution.kind === 'invoke' && (
+        <InvokeEditor
+          execution={execution}
+          onChange={(next) => update({ execution: next })}
+        />
+      )}
+
+      {execution.kind === 'wait' && (
+        <WaitEditor
+          execution={execution}
+          onChange={(next) => update({ execution: next })}
+        />
+      )}
+
+      {execution.kind === 'final' && (
+        <p className="text-[10px] text-muted-foreground">
+          结束状态不接受动作；请使用 end 节点。
+        </p>
+      )}
+
+      {execution.kind === 'invoke' && (
+        <div>
+          <div className={labelClass}>执行条件（JSONata 子集，可选）</div>
+          <input
+            className={smallFieldClass}
+            placeholder="例如 vars.ready == true"
+            value={execution.invoke.when ?? ''}
+            onChange={(event) =>
+              update({
+                execution: {
+                  ...execution,
+                  invoke: {
+                    ...execution.invoke,
+                    when: event.target.value || undefined,
+                  },
+                },
+              })
+            }
+          />
+        </div>
+      )}
+    </div>
+  );
+}
