@@ -1,8 +1,45 @@
 ---
-import Layout from "../layout/Layout.astro";
-import { App } from '../containers/app'
+import Layout from '../layout/Layout.astro';
+import { FlowList } from '../containers/FlowList';
 
+const user = Astro.locals.user;
+Astro.locals.title = user ? '我的流程' : 'flow';
 ---
+
 <Layout>
-    <App client:load />
+  {user ? (
+    <FlowList client:load user={user} />
+  ) : (
+    <main class="relative flex min-h-screen items-center justify-center overflow-hidden bg-background px-6 text-foreground">
+      <div class="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_top,rgba(99,102,241,0.14),transparent_55%)]"></div>
+      <section class="relative w-full max-w-xl text-center">
+        <div class="mx-auto mb-5 inline-flex items-center gap-2 rounded-full border px-3 py-1 text-xs text-muted-foreground">
+          <span class="size-1.5 rounded-full bg-emerald-500"></span>
+          React Flow → XState
+        </div>
+        <h1 class="text-4xl font-semibold tracking-tight sm:text-5xl">flow</h1>
+        <p class="mx-auto mt-4 max-w-md text-sm leading-6 text-muted-foreground">
+          用 React Flow 编排可执行工作流，直接编译为 XState 状态机。登录后可保存到
+          Cloudflare，或先进入体验版在浏览器里试用。
+        </p>
+        <div class="mt-8 flex flex-wrap items-center justify-center gap-3">
+          <a
+            href="/auth/login?returnTo=/"
+            class="inline-flex items-center gap-1.5 rounded bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90"
+          >
+            登录
+          </a>
+          <a
+            href="/playground"
+            class="inline-flex items-center gap-1.5 rounded border bg-background px-4 py-2 text-sm font-medium hover:bg-muted"
+          >
+            进入体验版
+          </a>
+        </div>
+        <p class="mt-6 text-[11px] text-muted-foreground">
+          体验版数据保存在浏览器 localStorage，无需账号。
+        </p>
+      </section>
+    </main>
+  )}
 </Layout>

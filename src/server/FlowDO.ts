@@ -1,0 +1,351 @@
+import { DurableObject } from 'cloudflare:workers';
+import {
+  sanitizeDocumentForStorage,
+  type FlowDocument,
+} from '@/core/model';
+import {
+  buildFlowIndexRecord,
+  softDeleteFlowIndex,
+  upsertFlowIndex,
+  type FlowOwner,
+} from './d1';
+
+const VERSION_RETENTION = 20;
+const OUTBOX_BATCH = 20;
+
+export interface SaveResult {
+  ok: true;
+  doc: FlowDocument;
+  version: number;
+  syncedToD1: boolean;
+}
+
+export interface FlowVersionSummary {
+  version: number;
+  createdAt: number;
+  createdBy?: string;
+  nodeCount: number;
+  edgeCount: number;
+}
+
+export type SaveOutcome =
+  | SaveResult
+  | { ok: false; code: 'conflict'; currentVersion: number }
+  | { ok: false; code: 'forbidden' }
+  | { ok: false; code: 'not_found' };
+
+export type DeleteOutcome =
+  | { ok: true }
+  | { ok: false; code: 'forbidden' | 'not_found' };
+
+type OutboxPayload =
+  | { kind: 'upsert'; record: ReturnType<typeof buildFlowIndexRecord> }
+  | { kind: 'delete'; id: string; ownerId: string };
+
+interface FlowRow {
+  [key: string]: SqlStorageValue;
+  id: string;
+  owner_id: string;
+  doc: string;
+  version: number;
+  created_at: number;
+  updated_at: number;
+}
+
+interface VersionRow {
+  [key: string]: SqlStorageValue;
+  version: number;
+  doc: string;
+  created_at: number;
+  created_by: string | null;
+}
+
+interface OutboxRow {
+  [key: string]: SqlStorageValue;
+  id: number;
+  payload: string;
+  attempts: number;
+}
+
+/**
+ * One Durable Object per flow. It owns the authoritative document and its
+ * version history in local SQLite, and projects rebuildable list metadata into
+ * the shared D1 `flow_index` table through `sync_outbox`.
+ */
+export class FlowDO extends DurableObject<Env> {
+  private flushing: Promise<void> | null = null;
+
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    ctx.blockConcurrencyWhile(async () => {
+      this.migrate();
+    });
+  }
+
+  private migrate(): void {
+    this.ctx.storage.sql.exec(`
+      CREATE TABLE IF NOT EXISTS flow (
+        id TEXT PRIMARY KEY,
+        owner_id TEXT NOT NULL,
+        doc TEXT NOT NULL,
+        version INTEGER NOT NULL,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS flow_version (
+        flow_id TEXT NOT NULL,
+        version INTEGER NOT NULL,
+        doc TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        created_by TEXT,
+        PRIMARY KEY (flow_id, version)
+      );
+      CREATE TABLE IF NOT EXISTS sync_outbox (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        flow_id TEXT NOT NULL,
+        payload TEXT NOT NULL,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        next_attempt_at INTEGER NOT NULL,
+        created_at INTEGER NOT NULL
+      );
+    `);
+  }
+
+  private readFlow(): FlowRow | null {
+    const rows = this.ctx.storage.sql
+      .exec<FlowRow>(
+        'SELECT id, owner_id, doc, version, created_at, updated_at FROM flow LIMIT 1',
+      )
+      .toArray();
+    return rows[0] ?? null;
+  }
+
+  async getDoc(userId: string): Promise<FlowDocument | null> {
+    const row = this.readFlow();
+    if (!row || row.owner_id !== userId) return null;
+    return JSON.parse(row.doc) as FlowDocument;
+  }
+
+  async saveDoc(
+    doc: FlowDocument,
+    expectedVersion: number,
+    user: FlowOwner,
+  ): Promise<SaveOutcome> {
+    const existing = this.readFlow();
+    if (existing && existing.owner_id !== user.id) {
+      return { ok: false, code: 'forbidden' };
+    }
+    if (!existing && expectedVersion !== 0) {
+      return { ok: false, code: 'conflict', currentVersion: 0 };
+    }
+    if (existing && existing.version !== expectedVersion) {
+      return {
+        ok: false,
+        code: 'conflict',
+        currentVersion: existing.version,
+      };
+    }
+
+    const now = Date.now();
+    const version = existing ? existing.version + 1 : 1;
+    const clean = sanitizeDocumentForStorage(doc);
+    const next: FlowDocument = {
+      ...clean,
+      id: existing?.id ?? clean.id,
+      version,
+      meta: {
+        ...clean.meta,
+        ownerId: user.id,
+        createdAt: existing ? existing.created_at : clean.meta.createdAt || now,
+        updatedAt: now,
+      },
+    };
+    const serialized = JSON.stringify(next);
+    const record = buildFlowIndexRecord(next, user);
+    const payload: OutboxPayload = { kind: 'upsert', record };
+
+    this.ctx.storage.transactionSync(() => {
+      this.ctx.storage.sql.exec(
+        `INSERT INTO flow (id, owner_id, doc, version, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           owner_id = excluded.owner_id,
+           doc = excluded.doc,
+           version = excluded.version,
+           updated_at = excluded.updated_at`,
+        next.id,
+        user.id,
+        serialized,
+        version,
+        next.meta.createdAt,
+        now,
+      );
+      this.ctx.storage.sql.exec(
+        `INSERT INTO flow_version (flow_id, version, doc, created_at, created_by)
+         VALUES (?, ?, ?, ?, ?)`,
+        next.id,
+        version,
+        serialized,
+        now,
+        user.id,
+      );
+      this.ctx.storage.sql.exec(
+        `DELETE FROM flow_version
+         WHERE flow_id = ?
+           AND version < (
+             SELECT MAX(version) - ? + 1 FROM flow_version WHERE flow_id = ?
+           )`,
+        next.id,
+        VERSION_RETENTION,
+        next.id,
+      );
+      this.enqueue(payload, now);
+    });
+
+    const syncedToD1 = await this.flushOutbox();
+    return { ok: true, doc: next, version, syncedToD1 };
+  }
+
+  async listVersions(userId: string): Promise<FlowVersionSummary[] | null> {
+    const existing = this.readFlow();
+    if (!existing || existing.owner_id !== userId) return null;
+
+    const rows = this.ctx.storage.sql
+      .exec<VersionRow>(
+        `SELECT version, doc, created_at, created_by
+         FROM flow_version
+         WHERE flow_id = ?
+         ORDER BY version DESC`,
+        existing.id,
+      )
+      .toArray();
+
+    return rows.map((row) => {
+      const doc = JSON.parse(row.doc) as FlowDocument;
+      return {
+        version: row.version,
+        createdAt: row.created_at,
+        createdBy: row.created_by ?? undefined,
+        nodeCount: doc.nodes.length,
+        edgeCount: doc.edges.length,
+      };
+    });
+  }
+
+  async restoreVersion(
+    version: number,
+    user: FlowOwner,
+  ): Promise<SaveOutcome> {
+    const existing = this.readFlow();
+    if (!existing) return { ok: false, code: 'not_found' };
+    if (existing.owner_id !== user.id) return { ok: false, code: 'forbidden' };
+
+    const flowId = existing.id;
+    const row = this.ctx.storage.sql
+      .exec<VersionRow>(
+        'SELECT version, doc, created_at, created_by FROM flow_version WHERE flow_id = ? AND version = ?',
+        flowId,
+        version,
+      )
+      .toArray()[0];
+    if (!row) return { ok: false, code: 'not_found' };
+
+    const restored = JSON.parse(row.doc) as FlowDocument;
+    return this.saveDoc(restored, existing.version, user);
+  }
+
+  async delete(userId: string): Promise<DeleteOutcome> {
+    const existing = this.readFlow();
+    if (!existing) return { ok: false, code: 'not_found' };
+    if (existing.owner_id !== userId) {
+      return { ok: false, code: 'forbidden' };
+    }
+
+    const flowId = existing.id;
+    const now = Date.now();
+    this.ctx.storage.transactionSync(() => {
+      this.ctx.storage.sql.exec('DELETE FROM flow_version WHERE flow_id = ?', flowId);
+      this.ctx.storage.sql.exec('DELETE FROM flow WHERE id = ?', flowId);
+      this.enqueue({ kind: 'delete', id: flowId, ownerId: userId }, now);
+    });
+    await this.flushOutbox();
+    return { ok: true };
+  }
+
+  private enqueue(payload: OutboxPayload, now: number): void {
+    const flowId =
+      payload.kind === 'upsert' ? payload.record.id : payload.id;
+    this.ctx.storage.sql.exec(
+      `INSERT INTO sync_outbox (flow_id, payload, attempts, next_attempt_at, created_at)
+       VALUES (?, ?, 0, ?, ?)`,
+      flowId,
+      JSON.stringify(payload),
+      now,
+      now,
+    );
+  }
+
+  /** Returns true when the queue was fully drained. */
+  private flushOutbox(): Promise<boolean> {
+    if (!this.flushing) {
+      this.flushing = this.drainOutbox().finally(() => {
+        this.flushing = null;
+      });
+    }
+    return this.flushing.then(() => this.outboxIsEmpty());
+  }
+
+  private async drainOutbox(): Promise<void> {
+    for (;;) {
+      const rows = this.ctx.storage.sql
+        .exec<OutboxRow>(
+          'SELECT id, payload, attempts FROM sync_outbox ORDER BY id LIMIT ?',
+          OUTBOX_BATCH,
+        )
+        .toArray();
+      if (rows.length === 0) return;
+
+      for (const row of rows) {
+        try {
+          const payload = JSON.parse(row.payload) as OutboxPayload;
+          if (payload.kind === 'upsert') {
+            await upsertFlowIndex(this.env.EDITOR_DB, payload.record);
+          } else {
+            await softDeleteFlowIndex(
+              this.env.EDITOR_DB,
+              payload.id,
+              payload.ownerId,
+            );
+          }
+          this.ctx.storage.sql.exec(
+            'DELETE FROM sync_outbox WHERE id = ?',
+            row.id,
+          );
+        } catch (error) {
+          const attempts = row.attempts + 1;
+          const delay = Math.min(60_000 * 2 ** Math.min(attempts, 6), 3_600_000);
+          this.ctx.storage.sql.exec(
+            'UPDATE sync_outbox SET attempts = ?, next_attempt_at = ? WHERE id = ?',
+            attempts,
+            Date.now() + delay,
+            row.id,
+          );
+          console.error('flow: D1 projection failed', error);
+          await this.ctx.storage.setAlarm(Date.now() + delay);
+          return;
+        }
+      }
+    }
+  }
+
+  private outboxIsEmpty(): boolean {
+    const rows = this.ctx.storage.sql
+      .exec<{ count: number }>('SELECT COUNT(*) AS count FROM sync_outbox')
+      .toArray();
+    return (rows[0]?.count ?? 0) === 0;
+  }
+
+  async alarm(): Promise<void> {
+    await this.flushOutbox();
+  }
+}

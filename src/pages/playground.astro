@@ -1,0 +1,10 @@
+---
+import Layout from '../layout/Layout.astro';
+import { App } from '../containers/app';
+
+Astro.locals.title = '体验版';
+---
+
+<Layout>
+  <App client:load />
+</Layout>

@@ -1,8 +1,8 @@
 import { createCallbackLogic } from 'xstate';
 import type { FlowDocument } from '@/core/model';
 import {
-  demoFlowRepository,
   FlowVersionConflictError,
+  getFlowRepository,
   type FlowRepository,
 } from '@/core/persistence';
 
@@ -15,7 +15,7 @@ export type PersistenceResultEvent =
   | { type: 'SAVE_ERROR'; message: string };
 
 export interface PersistenceConfig {
-  repository: FlowRepository;
+  repository?: FlowRepository;
   delayMs: number;
   maxDelayMs: number;
 }
@@ -38,6 +38,7 @@ export function createPersistenceActor({
   maxDelayMs,
 }: PersistenceConfig) {
   return createCallbackLogic<PersistenceEvent>(({ receive, sendBack }) => {
+    const target = () => repository ?? getFlowRepository();
     let timer: ReturnType<typeof setTimeout> | undefined;
     let pending: FlowDocument | undefined;
     let firstDirtyAt = 0;
@@ -53,7 +54,7 @@ export function createPersistenceActor({
       pending = undefined;
       firstDirtyAt = 0;
 
-      repository
+      target()
         .save(doc, doc.version)
         .then((saved) => {
           sendBack({
@@ -95,7 +96,6 @@ export function createPersistenceActor({
 }
 
 export const persistenceActor = createPersistenceActor({
-  repository: demoFlowRepository,
   delayMs: 600,
   maxDelayMs: 5000,
 });

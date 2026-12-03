@@ -126,7 +126,7 @@ flowchart TB
 
 | 能力 | 体验版 Demo | 标准版 Cloud |
 | --- | --- | --- |
-| 入口 | `/` | `/app`、`/flow/:id` |
+| 入口 | `/playground` | `/`、`/flow/:id` |
 | 鉴权 | 无 | `@ebichu-cc/auth` 会话 |
 | 数据存储 | `localStorage` | FlowDO SQLite（文档）+ D1（索引） |
 | 文件/大结果 | 不使用 | R2 |
@@ -147,44 +147,33 @@ flowchart TB
 ### 3.5 Cloudflare 资源
 
 ```jsonc
-// wrangler.jsonc（在当前基础上追加）
+// wrangler.jsonc（M5 实际配置）
 {
   "name": "flow",
   "main": "src/index.ts",
   "compatibility_date": "2026-11-23",
-  "compatibility_flags": ["global_fetch_strictly_public", "nodejs_compat"],
+  "compatibility_flags": ["global_fetch_strictly_public"],
   "assets": { "directory": "./dist", "binding": "ASSETS" },
 
   "d1_databases": [
-    {
-      "binding": "EDITOR_DB",
-      "database_name": "editor",
-      "database_id": "<D1_DATABASE_ID>"
-    }
+    { "binding": "EDITOR_DB", "database_name": "editor", "database_id": "...", "migrations_dir": "migrations" },
+    { "binding": "AUTH_DB", "database_name": "auth", "database_id": "..." }
   ],
 
   "durable_objects": {
-    "bindings": [
-      { "name": "FLOW_DO", "class_name": "FlowDO" },
-      { "name": "RUN_DO", "class_name": "RunDO" }
-    ]
+    "bindings": [{ "name": "FLOW_DO", "class_name": "FlowDO" }]
   },
-
-  "migrations": [
-    { "tag": "v1", "new_sqlite_classes": ["FlowDO", "RunDO"] }
-  ],
+  "exports": {
+    "FlowDO": { "type": "durable-object", "storage": "sqlite" }
+  },
 
   "r2_buckets": [
     { "binding": "FLOW_ASSETS", "bucket_name": "flow-assets" }
-  ],
-
-  "ai": { "binding": "AI" },
-
-  "send_email": [
-    { "name": "EMAIL", "destination_address": "workflow@example.com" }
   ]
 }
 ```
+
+> M6 会追加 `RUN_DO`、`AI` 与 `send_email` 绑定。
 
 > **部署前提**：`astro.config.mjs` 必须设置 `output: 'server'`。默认的 `static` 输出会让 Cloudflare 适配器进入 assets-only 模式，生成 no-op worker；此时即使 `wrangler.jsonc` 配置了 Durable Object，也会因为入口文件不导出 DO 类而报错。server 模式下，`src/index.ts` 作为 `main` 时必须显式导出 DO 类。
 
@@ -192,11 +181,12 @@ flowchart TB
 
 | 变量 | 用途 |
 | --- | --- |
-| `AUTH_SECRET` | `@ebichu-cc/auth` 会话签名密钥 |
-| `APPROVAL_SECRET` | 审批链接 HMAC 密钥 |
-| `AI_GATEWAY_URL` | 可选，外部模型网关地址 |
-| `AI_GATEWAY_TOKEN` | 可选，模型网关 Token |
-| `RESEND_API_KEY` | 可选，若不用 Cloudflare Email Routing |
+| `AUTH_COOKIE_NAME` | 可选，覆盖共享会话 Cookie 名（本地开发） |
+| `LOGIN_URL` | 可选，登录 worker 地址，默认 `https://login.ebichu.cc` |
+| `APPROVAL_SECRET` | 审批链接 HMAC 密钥（M6） |
+| `AI_GATEWAY_URL` | 可选，外部模型网关地址（M6） |
+| `AI_GATEWAY_TOKEN` | 可选，模型网关 Token（M6） |
+| `RESEND_API_KEY` | 可选，若不用 Cloudflare Email Routing（M6） |
 
 ## 4. 核心数据模型
 
@@ -1503,7 +1493,9 @@ export interface FlowRepository {
 }
 ```
 
-`LocalFlowRepository` 与 `RemoteFlowRepository` 实现同一接口；编辑器容器根据路由和登录态选择实现。
+`LocalFlowRepository` 与 `RemoteFlowRepository` 实现同一接口。
+`src/core/persistence` 维护一个当前活动仓库：`/` 使用 localStorage，
+`/flow/:id` 使用 `/api/flows`；`setFlowRepository()` 在页面容器挂载前切换。
 
 ### 11.2 体验版：localStorage
 
@@ -1527,47 +1519,70 @@ export interface FlowRepository {
 
 ### 11.3 标准版：认证
 
-- 使用 `@ebichu-cc/auth`，集成点封装在 `src/server/auth.ts`：
+标准版复用 ebichu 的统一登录：`login.ebichu.cc` 负责注册/登录/登出并写入
+`*.ebichu.cc` 共享 Cookie；本应用只读取 Cookie 并对照 `AUTH_DB` 校验会话。
+
+- 依赖：`@ebichu-cc/auth@0.1.3`（ESM，无运行时依赖），集成点封装在
+  `src/server/auth.ts`：
 
 ```ts
-export interface AuthAdapter {
-  getSession(request: Request, env: Env): Promise<Session | null>;
-  requireUser(request: Request, env: Env): Promise<User>;
-  loginUrl(returnTo: string): string;
-  logout(request: Request, env: Env): Promise<Response>;
+import { createAuth } from '@ebichu-cc/auth';
+import {
+  createD1SessionRepository,
+  createD1UserRepository,
+} from '@ebichu-cc/auth/d1';
+
+export function createAuthService(env: Env) {
+  return createAuth({
+    users: createD1UserRepository(env.AUTH_DB),
+    sessions: createD1SessionRepository(env.AUTH_DB),
+  });
 }
 
-export interface User {
+export interface FlowUser {
   id: string;
   email: string;
-  name?: string;
-}
-
-export interface Session {
-  user: User;
-  expiresAt: number;
 }
 ```
 
+- Cookie：统一使用 `resolveSessionCookie({ dev: import.meta.env.DEV })`：
+  - 开发：`ebichu_session`，host-only、非 Secure，`localhost` 任意端口共享；
+  - 生产：`__Secure-ebichu_session`，`Domain=ebichu.cc`、Secure。
+  - `AUTH_COOKIE_NAME` / `AUTH_COOKIE_DOMAIN` 可用于特殊部署覆盖。
+- 跨项目本地登录（参考 `@ebichu-cc/auth` README 的 “Local development
+  across projects”）：所有项目共用同一个 `persistState` 目录
+  （本项目为 `../.ebichu-state`）、同一个 `auth` D1 `database_id`，并由登录
+  worker 统一执行 `auth` 迁移；各项目只需用相同 resolver 读取 Cookie。
+  注意 `localhost` 与 `127.0.0.1` 不共享 Cookie。
 - 路由：
-  - `GET /auth/login?returnTo=...`
-  - `GET /auth/callback`
-  - `POST /auth/logout`
-- `src/middleware.ts` 为 `/app`、`/flow/*`、`/api/flows/*`、`/api/runs/*` 注入 `locals.user`；未登录跳转登录页或返回 401。
-- API 层必须再次校验 ownership，不能只信任前端。
-- 首次登录后可提示导入 Demo 本地草稿。
-- 在 `src/env.d.ts` 扩展 `App.Locals`：
+  - `GET /auth/login?returnTo=...`：跳转登录 worker。
+  - `GET /auth/callback`：登录 worker 写入 Cookie 后回到 `returnTo`。
+  - `POST /auth/logout`：调用 `auth.logout(token)` 并清除 Cookie。
+- `src/middleware.ts` 为 `/flow/*`、`/api/flows/*`、`/api/assets`、`/api/runs`、
+  `/api/me` 注入 `locals.user`；未登录的页面请求跳转登录，API 请求返回 401。
+  首页 `/` 与 `/playground` 公开：首页对匿名用户展示落地页，登录后展示流程列表。
+- 已移除 `dev@local` 自动登录。本地开发同样需要登录：
+  - `astro dev` 下 `/auth/login` 默认跳转 `http://localhost:4321/login?return_to=<当前地址>`；
+  - 与登录 worker 共享 `../.ebichu-state` 的 `auth` D1 后，登录一次即可在
+    `localhost` 任意端口复用；
+  - 不需要登录的体验版位于 `/playground`。
+- 首页 `/` 区分用户：匿名显示落地页（登录 / 进入体验版），登录后显示流程列表。
+- 「新建流程」是一个下拉选择：空白流程或演示模板。
+- API 层必须再次校验 ownership（FlowDO 以 `owner_id` 为准），不能只信任前端。
+- 首次登录后可提示导入 Demo 本地草稿（M7 收尾项）。
+- 在 `src/types/env.d.ts` 扩展 `App.Locals`：
 
 ```ts
 declare namespace App {
   interface Locals {
-    user: User | null;
-    runtime: { env: Env };
+    title?: string | null;
+    user: import('../server/auth').FlowUser | null;
   }
 }
 ```
 
-> 假设：该包能提供稳定的 `userId`、邮箱、会话 cookie 和签名校验。如果实际接口不同，只需改 `auth.ts` 适配器。
+> Astro 7 + Cloudflare 适配器已经移除 `locals.runtime.env`。服务端统一使用
+> `import { env } from 'cloudflare:workers'` 访问 D1 / DO / R2 绑定。
 
 ### 11.4 Durable Object：FlowDO
 
@@ -1604,14 +1619,17 @@ CREATE TABLE IF NOT EXISTS sync_outbox (
 
 约束：
 
-- `flow_version` 默认保留最近 20 个版本，可配置。
-- 保存时在同一个 SQLite 事务中写 `flow`、`flow_version`、`sync_outbox`。
-- 若 `expectedVersion !== currentVersion`，返回 `409 FLOW_VERSION_CONFLICT`。
+- `flow_version` 默认保留最近 20 个版本。
+- 保存时在同一个 SQLite 事务中写 `flow`、`flow_version`、`sync_outbox`，事务后
+  立即尝试投影 D1；失败则保留 outbox，由 `alarm()` 指数退避重试。
+- 若 `expectedVersion !== currentVersion`，返回 `conflict` 结果，API 映射为
+  `409 FLOW_VERSION_CONFLICT`。
 - `blockConcurrencyWhile()` 中执行建表与迁移。
-- `alarm()` 处理 outbox 重试和过期版本清理。
+- `create` 语义为 `expectedVersion === 0`；已存在则返回冲突。
 
 ```ts
 export interface SaveResult {
+  ok: true;
   doc: FlowDocument;
   version: number;
   syncedToD1: boolean;
@@ -1625,21 +1643,35 @@ export interface FlowVersionSummary {
   edgeCount: number;
 }
 
+export type SaveOutcome =
+  | SaveResult
+  | { ok: false; code: 'conflict'; currentVersion: number }
+  | { ok: false; code: 'forbidden' }
+  | { ok: false; code: 'not_found' };
+
 export class FlowDO extends DurableObject<Env> {
-  async getDoc(userId: string): Promise<FlowDocument | null>;
-  async saveDoc(doc: FlowDocument, expectedVersion: number, userId: string): Promise<SaveResult>;
-  async listVersions(userId: string): Promise<FlowVersionSummary[]>;
-  async restoreVersion(version: number, userId: string): Promise<FlowDocument>;
-  async delete(userId: string): Promise<void>;
+  getDoc(userId: string): Promise<FlowDocument | null>;
+  saveDoc(doc: FlowDocument, expectedVersion: number, user: FlowOwner): Promise<SaveOutcome>;
+  listVersions(userId: string): Promise<FlowVersionSummary[] | null>;
+  restoreVersion(version: number, user: FlowOwner): Promise<SaveOutcome>;
+  delete(userId: string): Promise<{ ok: true } | { ok: false; code: 'forbidden' | 'not_found' }>;
 }
 ```
 
+> `FlowDocument` 来自 React Flow，不属于 `Rpc.Serializable` 的结构，因此客户端
+> 通过显式声明的 `FlowDoStub` 接口调用 DO，避免 RPC 返回类型被推断为 `never`。
+
 ### 11.5 D1：`editor` 数据库索引
+
+`editor` 是与文章编辑器共享的数据库，`0001_init.sql`（`articles` /
+`resources` / `article_resources`）由对方维护，不要在本项目中重建或修改。
+本项目所有 D1 对象统一使用 `flow_` 前缀，迁移文件为
+`migrations/0002_flow_index.sql`。
 
 D1 只保存**可重建的索引信息**，不保存完整文档。
 
 ```sql
-CREATE TABLE IF NOT EXISTS flows (
+CREATE TABLE IF NOT EXISTS flow_index (
   id TEXT PRIMARY KEY,
   owner_id TEXT NOT NULL,
   owner_email TEXT,
@@ -1658,40 +1690,40 @@ CREATE TABLE IF NOT EXISTS flows (
   deleted_at INTEGER
 );
 
-CREATE INDEX IF NOT EXISTS idx_flows_owner_updated
-  ON flows(owner_id, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_flow_index_owner_updated
+  ON flow_index(owner_id, updated_at DESC);
 
-CREATE INDEX IF NOT EXISTS idx_flows_updated
-  ON flows(updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_flow_index_updated
+  ON flow_index(updated_at DESC);
 ```
 
-可选全文搜索（D1 支持 FTS5）：
+可选全文搜索（D1 支持 FTS5，目前使用 `LIKE`，数据量大时再启用）：
 
 ```sql
-CREATE VIRTUAL TABLE IF NOT EXISTS flows_fts USING fts5(
-  title, description, tags, content='flows', content_rowid='rowid'
+CREATE VIRTUAL TABLE IF NOT EXISTS flow_index_fts USING fts5(
+  title, description, tags, content='flow_index', content_rowid='rowid'
 );
 
-CREATE TRIGGER IF NOT EXISTS flows_ai AFTER INSERT ON flows BEGIN
-  INSERT INTO flows_fts(rowid, title, description, tags)
+CREATE TRIGGER IF NOT EXISTS flow_index_ai AFTER INSERT ON flow_index BEGIN
+  INSERT INTO flow_index_fts(rowid, title, description, tags)
   VALUES (new.rowid, new.title, new.description, new.tags);
 END;
 
-CREATE TRIGGER IF NOT EXISTS flows_ad AFTER DELETE ON flows BEGIN
-  INSERT INTO flows_fts(flows_fts, rowid, title, description, tags)
+CREATE TRIGGER IF NOT EXISTS flow_index_ad AFTER DELETE ON flow_index BEGIN
+  INSERT INTO flow_index_fts(flow_index_fts, rowid, title, description, tags)
   VALUES ('delete', old.rowid, old.title, old.description, old.tags);
 END;
 
-CREATE TRIGGER IF NOT EXISTS flows_au AFTER UPDATE ON flows BEGIN
-  INSERT INTO flows_fts(flows_fts, rowid, title, description, tags)
+CREATE TRIGGER IF NOT EXISTS flow_index_au AFTER UPDATE ON flow_index BEGIN
+  INSERT INTO flow_index_fts(flow_index_fts, rowid, title, description, tags)
   VALUES ('delete', old.rowid, old.title, old.description, old.tags);
-  INSERT INTO flows_fts(rowid, title, description, tags)
+  INSERT INTO flow_index_fts(rowid, title, description, tags)
   VALUES (new.rowid, new.title, new.description, new.tags);
 END;
 ```
 
-- 搜索默认按 title / description 模糊匹配；数据量大时启用 FTS5。
-- 列表分页使用 `(updated_at, id)` 游标，避免深分页。
+- 搜索默认按 title / description / tags 模糊匹配。
+- 列表分页使用 `(updated_at, id)` 游标（base64），避免深分页。
 - 软删除：`deleted_at` 非空；定期清理。
 
 ### 11.6 R2 键布局
@@ -1704,8 +1736,8 @@ END;
 | `runs/<runId>/<nodeId>/<stepId>/<filename>` | 动作大结果 |
 | `runs/<runId>/logs/...` | 可选运行附件 |
 
-- 桶私有；读取通过 `GET /api/assets?key=...` 鉴权代理，支持 Range。
-- 写入前校验 owner；key 由服务端生成，禁止客户端任意指定前缀。
+- 桶 `flow-assets` 私有；读取通过 `GET /api/assets?key=...` 鉴权代理。
+- 上传通过 `POST /api/flows/:id/assets`（multipart，单文件 ≤ 25MB）；key 由服务端生成，禁止客户端任意指定前缀。
 - 生命周期规则：运行附件默认保留 30 天。
 
 ### 11.7 API 设计
@@ -1743,13 +1775,19 @@ END;
 Astro 端点要求：
 
 - 所有动态 API 路由声明 `export const prerender = false`。
-- 通过 `locals.runtime.env` 访问绑定。
-- 写操作校验 `Origin` / CSRF token。
+- 使用 `import { env } from 'cloudflare:workers'` 访问 D1 / DO / R2 绑定
+  （Astro 7 已移除 `locals.runtime.env`）。
+- 写操作校验 `Origin` / CSRF token（M7 收尾）；当前通过会话 Cookie + 同源
+  `SameSite=Lax` 与 ownership 校验防护。
+
+> M5 已实现 `flows` CRUD、versions、duplicate、assets 与 `/api/me`；
+> `runs` 与 `approvals` 属于 M6。
 
 ### 11.8 一致性与冲突
 
 - **文档事实来源**：FlowDO。`PUT /api/flows/:id` 成功写入 DO 后才返回成功。
-- **D1 投影**：FlowDO 在同一事务中写 `sync_outbox`，由 alarm 或请求尾部异步 upsert D1。
+- **D1 投影**：FlowDO 在同一事务中写 `sync_outbox`，请求尾部立即尝试 upsert D1；
+  失败则由 `alarm()` 指数退避重试。
 - **投影失败**：保留 outbox，指数退避重试；列表页可能短暂显示旧标题/旧更新时间，前端可显示「同步中」。
 - **冲突**：客户端保存携带 `expectedVersion`；不匹配返回 409，前端提供「覆盖 / 另存副本 / 重新加载」。
 - **删除**：DO 删除文档并写 outbox；D1 软删除；R2 对象异步清理。
@@ -1760,7 +1798,8 @@ Astro 端点要求：
 - `FlowDocument.schemaVersion` 从 1 开始；升级在客户端加载时执行纯函数迁移。
 - Demo localStorage 与 Cloud 使用同一迁移链。
 - DO 侧对 `schemaVersion` 做兼容检查；过旧文档在读取时迁移后写回。
-- D1 索引表使用 `PRAGMA user_version` 或独立 `migrations` 表记录版本。
+- D1 索引表使用 `d1_migrations` 记录版本；`0001_init.sql` 属于文章编辑器，
+  本项目从 `0002_flow_index.sql` 开始。
 
 ## 12. 运行时与执行
 
@@ -2137,7 +2176,6 @@ src/
       repository.ts
       local.ts
       remote.ts
-      migrations.ts
   runtime/
     demo/
       createDemoActor.ts
@@ -2147,14 +2185,13 @@ src/
       snapshot.ts
   server/
     auth.ts
-    db/
-      d1.ts
-      schema.sql
-    do/
-      FlowDO.ts
-      RunDO.ts
-    flowService.ts
-    runService.ts
+    http.ts
+    d1.ts
+    flows.ts
+    FlowDO.ts
+    RunDO.ts              # M6
+  migrations/
+    0002_flow_index.sql
   stores/
     editorMachine.ts
     persistenceActor.ts
@@ -2171,17 +2208,22 @@ src/
     "dev": "astro dev",
     "build": "astro build",
     "deploy": "astro build && wrangler deploy",
-    "db:migrate:local": "wrangler d1 execute editor --local --file=src/server/db/schema.sql",
-    "db:migrate:remote": "wrangler d1 execute editor --remote --file=src/server/db/schema.sql",
-    "test": "vitest",
+    "db:migrate:local": "wrangler d1 migrations apply editor --local --persist-to ../.ebichu-state",
+    "db:migrate:remote": "wrangler d1 migrations apply editor --remote",
+    "cf-typegen": "wrangler types",
+    "test": "vitest run",
     "test:e2e": "playwright test"
   }
 }
 ```
 
-- 本地开发使用 `wrangler dev` / Astro Cloudflare 适配器的本地运行时；D1/DO/R2 绑定在本地模拟。
+- 本地开发使用 Astro Cloudflare 适配器的本地运行时；通过 `persistState.path =
+  '../.ebichu-state'` 与登录 worker 共享 D1/DO/R2 状态，从而共用同一份登录态。
+  首次切换后需要对新状态目录执行一次 `pnpm db:migrate:local`。
 - 本地密钥放 `.dev.vars`，不提交。
-- 部署前运行 `wrangler d1 migrations apply` 与 DO migration。
+- 部署前运行 `pnpm db:migrate:remote`；DO 使用 `exports.FlowDO.storage = "sqlite"`。
+- R2 桶需预先创建：`wrangler r2 bucket create flow-assets`
+  （本项目已创建，绑定名 `FLOW_ASSETS`）。
 
 ## 16. 里程碑
 
@@ -2192,7 +2234,7 @@ src/
 | M2 嵌套 | subflow 容器、拖入/解组、折叠、内部 start/end、d3.hierarchy 自动布局 | 需求 2 验收通过 |
 | M3 编译 | `compileFlow`、逻辑节点、fork/join、导出 XState config、Demo 运行、内置演示流程 | 需求 5 与「直接作为配置」验收通过 · **已实现** |
 | M4 动作 | 动作注册表、内置动作、Demo mock、运行时间线 | 需求 3 的 Demo 部分验收通过 · **已实现** |
-| M5 云端持久化 | Auth 适配、FlowDO、D1 索引、R2、API | 需求 6 的标准版保存/列表验收通过 |
+| M5 云端持久化 | Auth 适配、FlowDO、D1 `flow_index` 索引、R2、API | 需求 6 的标准版保存/列表验收通过 · **已实现** |
 | M6 服务端运行 | RunDO、持久化 clock、审批邮件、事件 API | 人工审批闭环验收通过 |
 | M7 收尾 | 性能、可访问性、错误处理、文档、E2E | 质量门禁全绿 |
 
@@ -2227,7 +2269,7 @@ src/
    - Demo 刷新后数据保留；导出/导入 `.flow.json` 成功。
    - 标准版登录后可创建、保存、列出、搜索、删除流程。
    - 保存冲突返回 409 并给出处理选项。
-   - 文档存于 FlowDO SQLite，D1 `editor.flows` 可查询到标题、标签、更新时间等基础信息。
+   - 文档存于 FlowDO SQLite，D1 `editor.flow_index` 可查询到标题、标签、更新时间等基础信息。
    - 大资产写入 R2，鉴权后可读取。
 
 7. **自动布局（d3.hierarchy）**

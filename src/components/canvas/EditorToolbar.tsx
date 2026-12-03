@@ -1,5 +1,6 @@
 import { useReactFlow } from '@xyflow/react';
 import {
+  ArrowLeft,
   Download,
   FilePlus2,
   LayoutTemplate,
@@ -49,17 +50,19 @@ function formatTime(timestamp?: number): string {
 }
 
 export function EditorToolbar({
+  mode = 'demo',
   runOpen,
   onRun,
   onExport,
 }: {
+  mode?: 'demo' | 'cloud';
   runOpen: boolean;
   onRun: () => void;
   onExport: () => void;
 }) {
   const actorRef = useEditorActorRef();
   const title = useEditorSelector((snapshot) => snapshot.context.doc.meta.title);
-  const mode = useEditorSelector((snapshot) => {
+  const templateMode = useEditorSelector((snapshot) => {
     const tags = snapshot.context.doc.meta.tags;
     return tags.includes('demo')
       ? 'demo'
@@ -114,6 +117,15 @@ export function EditorToolbar({
 
   return (
     <div className="flex max-w-[calc(100vw-32px)] flex-wrap items-center gap-2 rounded-lg border bg-card/95 px-2 py-1.5 text-card-foreground shadow-sm backdrop-blur">
+      <a
+        href="/"
+        aria-label="返回首页"
+        title="返回首页"
+        className={iconButtonClass}
+      >
+        <ArrowLeft className="size-3.5" />
+      </a>
+
       <input
         aria-label="流程名称"
         className="nodrag nopan h-8 w-48 rounded border border-transparent bg-transparent px-2 text-sm font-medium outline-none hover:border-border focus:border-ring"
@@ -127,14 +139,18 @@ export function EditorToolbar({
       <span
         className={cn(
           'rounded px-1.5 py-0.5 text-[10px] font-semibold',
-          mode === 'demo'
+          templateMode === 'demo'
             ? 'bg-violet-500/15 text-violet-700 dark:text-violet-300'
-            : mode === 'blank'
+            : templateMode === 'blank'
               ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
               : 'bg-muted text-muted-foreground',
         )}
       >
-        {mode === 'demo' ? 'DEMO' : mode === 'blank' ? '空白' : '流程'}
+        {templateMode === 'demo'
+          ? 'DEMO'
+          : templateMode === 'blank'
+            ? '空白'
+            : '流程'}
       </span>
 
       <span className="h-5 w-px bg-border" />
@@ -255,33 +271,37 @@ export function EditorToolbar({
         <Save className="size-3.5" />
       </button>
 
-      <button
-        type="button"
-        className={iconButtonClass}
-        aria-label="新建空白流程"
-        title="新建空白流程（只有 start）"
-        onClick={() => {
-          if (window.confirm('新建空白流程？当前画布内容会被替换。')) {
-            actorRef.send({ type: 'FLOW_NEW' });
-          }
-        }}
-      >
-        <FilePlus2 className="size-3.5" />
-      </button>
+      {mode === 'demo' && (
+        <>
+          <button
+            type="button"
+            className={iconButtonClass}
+            aria-label="新建空白流程"
+            title="新建空白流程（只有 start）"
+            onClick={() => {
+              if (window.confirm('新建空白流程？当前画布内容会被替换。')) {
+                actorRef.send({ type: 'FLOW_NEW' });
+              }
+            }}
+          >
+            <FilePlus2 className="size-3.5" />
+          </button>
 
-      <button
-        type="button"
-        className={iconButtonClass}
-        aria-label="加载演示流程"
-        title="加载演示流程"
-        onClick={() => {
-          if (window.confirm('加载演示流程？当前画布内容会被替换。')) {
-            actorRef.send({ type: 'FLOW_RESET' });
-          }
-        }}
-      >
-        <RotateCcw className="size-3.5" />
-      </button>
+          <button
+            type="button"
+            className={iconButtonClass}
+            aria-label="加载演示流程"
+            title="加载演示流程"
+            onClick={() => {
+              if (window.confirm('加载演示流程？当前画布内容会被替换。')) {
+                actorRef.send({ type: 'FLOW_RESET' });
+              }
+            }}
+          >
+            <RotateCcw className="size-3.5" />
+          </button>
+        </>
+      )}
 
       <span className="h-5 w-px bg-border" />
 

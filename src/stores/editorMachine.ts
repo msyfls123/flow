@@ -23,7 +23,7 @@ import {
 } from '@/core/model';
 import { createBlankDocument, createDemoDocument } from '@/core/demo';
 import { layoutFlow } from '@/core/layout';
-import { demoFlowRepository } from '@/core/persistence';
+import { getFlowRepository } from '@/core/persistence';
 import { validateConnection } from '@/core/validation';
 import type { PersistenceEvent } from '@/stores/persistenceActor';
 import { persistenceActor } from '@/stores/persistenceActor';
@@ -1121,20 +1121,30 @@ export const editorMachine = setup({
   },
 });
 
-let initialDocumentPromise: Promise<FlowDocument> | undefined;
+const initialDocuments = new Map<string, Promise<FlowDocument>>();
 
-export function loadInitialDocument(): Promise<FlowDocument> {
-  if (!initialDocumentPromise) {
-    initialDocumentPromise = (async () => {
-      const existing = await demoFlowRepository.get(DEMO_FLOW_ID);
-      if (existing) return existing;
-      return demoFlowRepository.create(createDemoDocument());
-    })().catch((error: unknown) => {
-      initialDocumentPromise = undefined;
-      throw error;
-    });
-  }
-  return initialDocumentPromise;
+export function loadInitialDocument(
+  flowId = DEMO_FLOW_ID,
+): Promise<FlowDocument> {
+  const repository = getFlowRepository();
+  const key = `${repository.mode}:${flowId}`;
+  const cached = initialDocuments.get(key);
+  if (cached) return cached;
+
+  const promise = (async () => {
+    const existing = await repository.get(flowId);
+    if (existing) return existing;
+    if (repository.mode === 'demo') {
+      return repository.create(createDemoDocument());
+    }
+    throw new Error('流程不存在或无权访问');
+  })().catch((error: unknown) => {
+    initialDocuments.delete(key);
+    throw error;
+  });
+
+  initialDocuments.set(key, promise);
+  return promise;
 }
 
 export const EditorActorContext = createActorContext(editorMachine);

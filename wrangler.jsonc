@@ -14,17 +14,23 @@
   "durable_objects": {
     "bindings": [
       {
-        "name": "FLOW_DURABLE",
-        "class_name": "FlowDurable"
+        "name": "FLOW_DO",
+        "class_name": "FlowDO"
       }
-    ],
+    ]
   },
   "exports": {
-    "FlowDurable": {
+    "FlowDO": {
       "type": "durable-object",
       "storage": "sqlite"
     }
   },
+  "r2_buckets": [
+    {
+      "binding": "FLOW_ASSETS",
+      "bucket_name": "flow-assets"
+    }
+  ],
   "d1_databases": [{
     "binding": "EDITOR_DB",
     "database_name": "editor",

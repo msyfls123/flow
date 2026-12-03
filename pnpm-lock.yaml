@@ -11,6 +11,9 @@ importers:
       '@astrojs/cloudflare':
         specifier: ^14.4.9
         version: 14.4.9(@types/node@26.6.11)(astro@7.4.13(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))(esbuild@0.28.2)(jiti@2.7.0)(workerd@1.20261127.1)(wrangler@4.169.1(@types/node@26.6.11)(vitest@5.1.2(@types/node@26.6.11)(vite@8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))))(yaml@2.9.1)
+      '@ebichu-cc/auth':
+        specifier: 0.1.5
+        version: 0.1.5
       '@xstate/react':
         specifier: 7.0.0-beta.0
         version: 7.0.0-beta.0(@types/react@19.3.3)(react@19.3.1)(xstate@6.0.0-beta.7)
@@ -537,6 +540,15 @@ packages:
 
   '@dotenvx/primitives@0.8.0':
     resolution: {integrity: sha512-VYJy0uhFm9zTJ1TxBaW/pA8bjbOM/OttaNMwZ1RHG4JKyRG7DhSdiqD1ipQoAyoD22olUtxbP78W9xY3Wd11bg==}
+
+  '@ebichu-cc/auth@0.1.5':
+    resolution: {integrity: sha512-eOawCrKle9Ie6iwc+xG4JAsj9/yaLOnYH686caioluJD/XxKRptoFxyoQlld4VmXdhJsmPRWcn6OCdMlm6UTBQ==}
+    engines: {node: '>=22.18'}
+    peerDependencies:
+      hono: ^4.0.0
+    peerDependenciesMeta:
+      hono:
+        optional: true
 
   '@emnapi/core@1.11.1':
     resolution: {integrity: sha512-RSvbQmHzdKzNsLYa/wHrbc3KN4sYLKAdPZxqiM2HATqv/SBk2/ENSHpvXGaLOMcsAyz0poEGqkmmKYG3OWiJEQ==}
@@ -3949,6 +3961,8 @@ snapshots:
       yocto-spinner: 1.2.2
 
   '@dotenvx/primitives@0.8.0': {}
+
+  '@ebichu-cc/auth@0.1.5': {}
 
   '@emnapi/core@1.11.1':
     dependencies:

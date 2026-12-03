@@ -23,6 +23,7 @@ import {
   type FlowEdge,
   type FlowNode,
 } from '@/core/model';
+import { FlowUnauthorizedError } from '@/core/persistence';
 import { compileFlow } from '@/core/compiler';
 import {
   CONNECTABLE_NODE_TYPES,
@@ -43,7 +44,7 @@ interface PendingConnection {
 }
 
 function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : '无法读取本地流程';
+  return error instanceof Error ? error.message : '无法读取流程';
 }
 
 function clientPoint(event: MouseEvent | TouchEvent): { x: number; y: number } {
@@ -102,7 +103,13 @@ function collapsedNodeIds(doc: FlowDocument): Set<string> {
   return hidden;
 }
 
-export function Flow() {
+export function Flow({
+  flowId,
+  mode = 'demo',
+}: {
+  flowId?: string;
+  mode?: 'demo' | 'cloud';
+}) {
   const actorRef = useEditorActorRef();
   const doc = useEditorSelector((snapshot) => snapshot.context.doc);
   const hydrated = useEditorSelector((snapshot) => snapshot.context.hydrated);
@@ -151,7 +158,7 @@ export function Flow() {
   useEffect(() => {
     let cancelled = false;
 
-    loadInitialDocument()
+    loadInitialDocument(flowId)
       .then((initialDocument) => {
         if (!cancelled) {
           actorRef.send({ type: 'HYDRATE', doc: initialDocument });
@@ -159,6 +166,12 @@ export function Flow() {
       })
       .catch((error: unknown) => {
         if (!cancelled) {
+          if (error instanceof FlowUnauthorizedError) {
+            window.location.href = `/auth/login?returnTo=${encodeURIComponent(
+              window.location.pathname + window.location.search,
+            )}`;
+            return;
+          }
           actorRef.send({
             type: 'HYDRATE_ERROR',
             message: errorMessage(error),
@@ -174,7 +187,7 @@ export function Flow() {
       window.removeEventListener('beforeunload', flush);
       actorRef.send({ type: 'FLUSH_SAVE' });
     };
-  }, [actorRef]);
+  }, [actorRef, flowId]);
 
   useEffect(() => {
     if (!feedback) return;
@@ -245,7 +258,7 @@ export function Flow() {
   if (!hydrated) {
     return (
       <div className="flex h-screen w-screen items-center justify-center bg-background text-sm text-muted-foreground">
-        正在读取本地流程…
+        正在读取流程…
       </div>
     );
   }
@@ -357,6 +370,7 @@ export function Flow() {
           <MiniMap position="bottom-left" pannable zoomable />
           <Panel position="top-left">
             <EditorToolbar
+              mode={mode}
               runOpen={runOpen}
               onRun={startRun}
               onExport={exportDefinition}

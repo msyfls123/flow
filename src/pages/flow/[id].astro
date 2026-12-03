@@ -1,0 +1,17 @@
+---
+import Layout from '../../layout/Layout.astro';
+import { App } from '../../containers/app';
+
+export const prerender = false;
+
+const id = Astro.params.id;
+if (!id) {
+  return Astro.redirect('/');
+}
+
+Astro.locals.title = '编辑流程';
+---
+
+<Layout>
+  <App client:load mode="cloud" flowId={id} />
+</Layout>
