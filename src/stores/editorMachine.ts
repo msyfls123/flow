@@ -28,7 +28,7 @@ import { validateConnection } from '@/core/validation';
 import type { PersistenceEvent } from '@/stores/persistenceActor';
 import { persistenceActor } from '@/stores/persistenceActor';
 
-export type SaveStatus = 'idle' | 'saving' | 'saved' | 'error';
+export type SaveStatus = 'idle' | 'pending' | 'saving' | 'saved' | 'error';
 
 export interface RunSnapshotView {
   status: string;
@@ -46,6 +46,8 @@ export interface EditorContext {
   saveStatus: SaveStatus;
   lastSavedAt?: number;
   error?: string;
+  /** Set when the document cannot be loaded or was deleted server-side. */
+  fatalError?: string;
   past: FlowDocument[];
   future: FlowDocument[];
   historyKey?: string;
@@ -111,7 +113,7 @@ function commitPatch(
     historyKey,
     historyAt: now,
     dirty: true,
-    saveStatus: 'saving',
+    saveStatus: 'pending',
     error: undefined,
   };
 }
@@ -669,6 +671,7 @@ export const editorMachine = setup({
       EDGE_UPDATE: types<{ id: string; data: Partial<EdgeData> }>(),
       REMOVE_SELECTED: types<{}>(),
       TITLE_SET: types<{ title: string }>(),
+      META_UPDATE: types<{ description?: string; tags?: string[] }>(),
       VARIABLES_SET: types<{ variables: VariableDef[] }>(),
       FLOW_RESET: types<{}>(),
       FLOW_NEW: types<{}>(),
@@ -681,7 +684,7 @@ export const editorMachine = setup({
       UNGROUP_SUBFLOW: types<{ id: string }>(),
       UNDO: types<{}>(),
       REDO: types<{}>(),
-      FLUSH_SAVE: types<{}>(),
+      FLUSH_SAVE: types<{ urgent?: boolean }>(),
       RUN_SNAPSHOT: types<{
         status: string;
         value: unknown;
@@ -690,8 +693,13 @@ export const editorMachine = setup({
         errorNodeId?: string;
       }>(),
       RUN_CLEAR: types<{}>(),
-      SAVE_SUCCESS: types<{ version: number; updatedAt: number }>(),
-      SAVE_ERROR: types<{ message: string }>(),
+      SAVE_SUCCESS: types<{
+        version: number;
+        updatedAt: number;
+        pending?: boolean;
+      }>(),
+      SAVE_START: types<{}>(),
+      SAVE_ERROR: types<{ message: string; code?: 'not_found' }>(),
     },
   },
   actors: {
@@ -726,6 +734,7 @@ export const editorMachine = setup({
             saveStatus: 'saved',
             lastSavedAt: event.doc.meta.updatedAt,
             error: undefined,
+            fatalError: undefined,
             past: [],
             future: [],
             historyKey: undefined,
@@ -740,6 +749,7 @@ export const editorMachine = setup({
             hydrated: true,
             saveStatus: 'error',
             error: event.message,
+            fatalError: event.message,
             past: [],
             future: [],
             historyAt: 0,
@@ -947,6 +957,25 @@ export const editorMachine = setup({
           };
         },
 
+        META_UPDATE: ({ context, event }, enq) => {
+          const meta = { ...context.doc.meta };
+          if (event.description !== undefined) {
+            meta.description = event.description || undefined;
+          }
+          if (event.tags !== undefined) {
+            meta.tags = Array.from(
+              new Set(
+                event.tags.map((tag) => tag.trim()).filter((tag) => tag.length > 0),
+              ),
+            );
+          }
+          const doc = { ...context.doc, meta };
+          schedulePersistenceSave(enq, doc);
+          return {
+            context: commitPatch(context, doc, 'meta'),
+          };
+        },
+
         VARIABLES_SET: ({ context, event }, enq) => {
           const doc = {
             ...context.doc,
@@ -1048,7 +1077,7 @@ export const editorMachine = setup({
               historyKey: undefined,
               historyAt: 0,
               dirty: true,
-              saveStatus: 'saving',
+              saveStatus: 'pending',
               error: undefined,
             },
           };
@@ -1068,14 +1097,17 @@ export const editorMachine = setup({
               historyKey: undefined,
               historyAt: 0,
               dirty: true,
-              saveStatus: 'saving',
+              saveStatus: 'pending',
               error: undefined,
             },
           };
         },
 
-        FLUSH_SAVE: (_, enq) => {
-          enq.sendTo('persistence', { type: 'persist.flush' });
+        FLUSH_SAVE: ({ event }, enq) => {
+          enq.sendTo('persistence', {
+            type: 'persist.flush',
+            urgent: event.urgent,
+          });
         },
 
         RUN_SNAPSHOT: ({ event }) => ({
@@ -1095,6 +1127,10 @@ export const editorMachine = setup({
           context: { lastRun: undefined },
         }),
 
+        SAVE_START: () => ({
+          context: { saveStatus: 'saving' },
+        }),
+
         SAVE_SUCCESS: ({ context, event }) => ({
           context: {
             doc: {
@@ -1102,18 +1138,20 @@ export const editorMachine = setup({
               version: event.version,
               meta: { ...context.doc.meta, updatedAt: event.updatedAt },
             },
-            dirty: false,
-            saveStatus: 'saved',
+            dirty: Boolean(event.pending),
+            saveStatus: event.pending ? 'pending' : 'saved',
             lastSavedAt: event.updatedAt,
             error: undefined,
           },
         }),
 
-        SAVE_ERROR: ({ event }) => ({
+        SAVE_ERROR: ({ context, event }) => ({
           context: {
             dirty: true,
             saveStatus: 'error',
             error: event.message,
+            fatalError:
+              event.code === 'not_found' ? event.message : context.fatalError,
           },
         }),
       },

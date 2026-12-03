@@ -117,6 +117,9 @@ export function Flow({
     (snapshot) => snapshot.context.layoutRev,
   );
   const lastRun = useEditorSelector((snapshot) => snapshot.context.lastRun);
+  const fatalError = useEditorSelector(
+    (snapshot) => snapshot.context.fatalError,
+  );
   const activeNodeIds = useMemo(
     () => collectActiveNodeIds(lastRun?.value),
     [lastRun?.value],
@@ -179,13 +182,13 @@ export function Flow({
         }
       });
 
-    const flush = () => actorRef.send({ type: 'FLUSH_SAVE' });
+    const flush = () => actorRef.send({ type: 'FLUSH_SAVE', urgent: true });
     window.addEventListener('beforeunload', flush);
 
     return () => {
       cancelled = true;
       window.removeEventListener('beforeunload', flush);
-      actorRef.send({ type: 'FLUSH_SAVE' });
+      actorRef.send({ type: 'FLUSH_SAVE', urgent: true });
     };
   }, [actorRef, flowId]);
 
@@ -259,6 +262,38 @@ export function Flow({
     return (
       <div className="flex h-screen w-screen items-center justify-center bg-background text-sm text-muted-foreground">
         正在读取流程…
+      </div>
+    );
+  }
+
+  if (fatalError) {
+    return (
+      <div className="flex h-screen w-screen items-center justify-center bg-background px-6">
+        <div className="w-full max-w-md rounded-lg border bg-card p-6 text-card-foreground shadow-sm">
+          <h1 className="text-base font-semibold">无法打开流程</h1>
+          <p className="mt-2 text-sm text-muted-foreground">{fatalError}</p>
+          <div className="mt-5 flex items-center gap-2">
+            <a
+              href="/"
+              className="inline-flex items-center rounded bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:bg-primary/90"
+            >
+              返回首页
+            </a>
+            <button
+              type="button"
+              className="inline-flex items-center rounded border px-3 py-1.5 text-xs font-medium hover:bg-muted"
+              onClick={() => window.location.reload()}
+            >
+              重新加载
+            </button>
+            <a
+              href="/playground"
+              className="ml-auto text-xs text-muted-foreground underline-offset-4 hover:underline"
+            >
+              进入体验版
+            </a>
+          </div>
+        </div>
       </div>
     );
   }

@@ -756,6 +756,7 @@ const points = tree<LayoutNode>()
 ### 6.10 变量查看与表达式辅助
 
 - Inspector 没有选中元素时显示变量面板：最近一次运行的 `context.vars`、声明变量、节点输出，包含值、类型与可直接插入的引用。
+- 同一空状态提供「流程信息」：直接编辑 `meta.description` 与 `meta.tags`（回车/逗号添加标签，点击 × 删除），通过 `META_UPDATE` 进入文档、撤销栈与持久化。
 - 声明变量支持增删改：key、类型（`string/number/boolean/object/file/any`）、默认值、描述；通过 `VARIABLES_SET` 写入文档并参与持久化/撤销。
 - 运行时 vars 来自 editor context 的 `lastRun` 快照，不写入文档、不进入撤销栈、不参与持久化；重新运行时清空，重置流程时清空。
 - 运行面板提供「运行变量」覆盖区：启动前可改本次运行的初始值，`compileFlow` 的 `initialVars` 会覆盖声明变量的默认值。
@@ -1517,6 +1518,26 @@ export interface FlowRepository {
 - Demo 不使用 R2/Email/AI 真实凭据；相关动作使用 mock 或在配置中标注为「仅标准版可用」。
 - 页面关闭前若仍有未落盘变更，使用 `beforeunload` 提醒。
 
+#### 11.2.1 保存节流（云端）
+
+云端保存由 RxJS 调度器 `src/stores/saveScheduler.ts` 控制，避免高频编辑持续
+写 DO/D1：
+
+- 以 **30s chunk** 为单位，最多在 chunk 末尾保存一次。
+- chunk 内提交（`persist.schedule` 与手动保存）超过 **20 次** 视为连续编辑，
+  跳过本次保存，保留最新文档进入下一个 chunk。
+- 下一个 chunk 提交次数回落到阈值以内时保存；保存完成后开启新的 30s chunk。
+- 连续 **5 分钟** 每个 chunk 都超过阈值时立即强制保存一次。
+- 手动保存同样计入 chunk；在低频 chunk 中立即保存并重置 chunk，在高频 chunk
+  中则延后到下一个静默 chunk。
+- `beforeunload` / 卸载时的保存标记为 `urgent`，绕过节流立即写入；demo 的
+  localStorage 仍保持 600ms debounce（本地写入不增加服务器压力）。
+- UI 状态：编辑后先显示「未保存」，只有调度器真正发出保存请求时才切为
+  「保存中…」；保存成功后 `SAVE_SUCCESS.pending` 会区分是否仍有更新。
+- 实现上用可重置的单次 `timer`（`switchMap`）作为 chunk 边界，而不是
+  `bufferTime`：手动/紧急保存会提前结束并重置 chunk，固定的 `bufferTime`
+  窗口无法表达这种“保存后重新开始 30s”的语义。
+
 ### 11.3 标准版：认证
 
 标准版复用 ebichu 的统一登录：`login.ebichu.cc` 负责注册/登录/登出并写入
@@ -1791,6 +1812,9 @@ Astro 端点要求：
 - **投影失败**：保留 outbox，指数退避重试；列表页可能短暂显示旧标题/旧更新时间，前端可显示「同步中」。
 - **冲突**：客户端保存携带 `expectedVersion`；不匹配返回 409，前端提供「覆盖 / 另存副本 / 重新加载」。
 - **删除**：DO 删除文档并写 outbox；D1 软删除；R2 对象异步清理。
+- **已删除/不存在的流程**：读取返回 404，编辑器展示「无法打开流程」而不是回退到
+  Demo 文档；保存返回 404 时进入 fatal 状态并停止继续编辑。列表在窗口重新获得
+  焦点/可见时重新拉取，避免展示已删除的旧条目。
 - **版本恢复**：从 `flow_version` 读取，生成新版本（版本号递增，不覆盖历史）。
 
 ### 11.9 迁移
@@ -2195,6 +2219,7 @@ src/
   stores/
     editorMachine.ts
     persistenceActor.ts
+    saveScheduler.ts
     runMachine.ts
   lib/
     utils.ts

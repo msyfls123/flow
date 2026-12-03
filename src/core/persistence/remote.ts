@@ -21,6 +21,13 @@ export class FlowUnauthorizedError extends Error {
   }
 }
 
+export class FlowNotFoundError extends Error {
+  constructor(message = '流程不存在或已被删除') {
+    super(message);
+    this.name = 'FlowNotFoundError';
+  }
+}
+
 export interface RemoteRepositoryOptions {
   /** API prefix; overridable for tests. */
   baseUrl?: string;
@@ -79,6 +86,9 @@ export class RemoteFlowRepository implements FlowRepository {
         throw new FlowVersionConflictError(
           body.error.details?.currentVersion ?? 0,
         );
+      }
+      if (response.status === 404) {
+        throw new FlowNotFoundError(body.error?.message);
       }
       throw new Error(body.error?.message ?? `请求失败（${response.status}）`);
     }

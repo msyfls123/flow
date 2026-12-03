@@ -115,6 +115,18 @@ export function FlowList({ user }: { user: FlowUser }) {
     return () => window.clearTimeout(timer);
   }, [load, query]);
 
+  useEffect(() => {
+    const refresh = () => {
+      if (document.visibilityState === 'visible') void load(query);
+    };
+    window.addEventListener('focus', refresh);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      window.removeEventListener('focus', refresh);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [load, query]);
+
   const create = async (kind: 'blank' | 'demo') => {
     setBusy(`create:${kind}`);
     setError(null);

@@ -1,23 +1,44 @@
 import { createCallbackLogic } from 'xstate';
 import type { FlowDocument } from '@/core/model';
 import {
+  FlowNotFoundError,
   FlowVersionConflictError,
   getFlowRepository,
   type FlowRepository,
 } from '@/core/persistence';
+import {
+  createChunkedSaveScheduler,
+  createDebouncedSaveScheduler,
+  type PersistenceScheduler,
+  type SaveSchedulerCallbacks,
+} from './saveScheduler';
 
 export type PersistenceEvent =
   | { type: 'persist.schedule'; doc: FlowDocument }
-  | { type: 'persist.flush' };
+  | { type: 'persist.flush'; urgent?: boolean };
 
 export type PersistenceResultEvent =
-  | { type: 'SAVE_SUCCESS'; version: number; updatedAt: number }
-  | { type: 'SAVE_ERROR'; message: string };
+  | { type: 'SAVE_START' }
+  | {
+      type: 'SAVE_SUCCESS';
+      version: number;
+      updatedAt: number;
+      pending?: boolean;
+    }
+  | { type: 'SAVE_ERROR'; message: string; code?: 'not_found' };
 
 export interface PersistenceConfig {
   repository?: FlowRepository;
+  /** localStorage debounce window. */
   delayMs: number;
+  /** localStorage forced write interval. */
   maxDelayMs: number;
+  /** Cloud chunk length; defaults to 30s. */
+  chunkMs?: number;
+  /** Maximum submissions per cloud chunk before deferring. */
+  threshold?: number;
+  /** Force a cloud save after this long of continuous bursts. */
+  forceAfterMs?: number;
 }
 
 function errorMessage(error: unknown): string {
@@ -29,68 +50,73 @@ function errorMessage(error: unknown): string {
 }
 
 /**
- * Debounces localStorage writes. The repository executes synchronously under
- * the hood, so a flush triggered by `beforeunload` still writes before unload.
+ * Chooses the persistence strategy for the active repository: localStorage
+ * keeps the fast debounce, while cloud saves run through 30s chunks so a user
+ * dragging nodes for a minute does not hammer the DO/D1.
  */
 export function createPersistenceActor({
   repository,
   delayMs,
   maxDelayMs,
+  chunkMs,
+  threshold,
+  forceAfterMs,
 }: PersistenceConfig) {
   return createCallbackLogic<PersistenceEvent>(({ receive, sendBack }) => {
     const target = () => repository ?? getFlowRepository();
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let pending: FlowDocument | undefined;
-    let firstDirtyAt = 0;
+    let scheduler: PersistenceScheduler | undefined;
 
-    const flush = () => {
-      if (timer) {
-        clearTimeout(timer);
-        timer = undefined;
+    const callbacks = (): SaveSchedulerCallbacks => ({
+      save: (doc, expectedVersion) => target().save(doc, expectedVersion),
+      onSaving: () => {
+        sendBack({ type: 'SAVE_START' } satisfies PersistenceResultEvent);
+      },
+      onSaved: (saved, pending) => {
+        sendBack({
+          type: 'SAVE_SUCCESS',
+          version: saved.version,
+          updatedAt: saved.meta.updatedAt,
+          pending,
+        } satisfies PersistenceResultEvent);
+      },
+      onError: (error) => {
+        sendBack({
+          type: 'SAVE_ERROR',
+          message: errorMessage(error),
+          code: error instanceof FlowNotFoundError ? 'not_found' : undefined,
+        } satisfies PersistenceResultEvent);
+      },
+    });
+
+    const resolveScheduler = (): PersistenceScheduler => {
+      if (!scheduler) {
+        scheduler =
+          target().mode === 'cloud'
+            ? createChunkedSaveScheduler({
+                ...callbacks(),
+                chunkMs,
+                threshold,
+                forceAfterMs,
+              })
+            : createDebouncedSaveScheduler({
+                ...callbacks(),
+                delayMs,
+                maxDelayMs,
+              });
       }
-      if (!pending) return;
-
-      const doc = pending;
-      pending = undefined;
-      firstDirtyAt = 0;
-
-      target()
-        .save(doc, doc.version)
-        .then((saved) => {
-          sendBack({
-            type: 'SAVE_SUCCESS',
-            version: saved.version,
-            updatedAt: saved.meta.updatedAt,
-          } satisfies PersistenceResultEvent);
-        })
-        .catch((error: unknown) => {
-          sendBack({
-            type: 'SAVE_ERROR',
-            message: errorMessage(error),
-          } satisfies PersistenceResultEvent);
-        });
+      return scheduler;
     };
 
     receive((event) => {
       if (event.type === 'persist.flush') {
-        flush();
-        return;
+        resolveScheduler().flush(event.urgent);
+      } else {
+        resolveScheduler().schedule(event.doc);
       }
-
-      pending = event.doc;
-
-      const now = Date.now();
-      if (!firstDirtyAt) firstDirtyAt = now;
-
-      if (timer) clearTimeout(timer);
-
-      const elapsed = now - firstDirtyAt;
-      const wait = Math.max(0, Math.min(delayMs, maxDelayMs - elapsed));
-      timer = setTimeout(flush, wait);
     });
 
     return () => {
-      if (timer) clearTimeout(timer);
+      scheduler?.stop();
     };
   });
 }

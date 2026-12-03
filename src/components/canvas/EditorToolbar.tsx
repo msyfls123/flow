@@ -316,7 +316,8 @@ export function EditorToolbar({
           className={cn(
             'size-1.5 rounded-full',
             saveStatus === 'saved' && 'bg-emerald-500',
-            saveStatus === 'saving' && 'bg-amber-500',
+            saveStatus === 'saving' && 'animate-pulse bg-amber-500',
+            saveStatus === 'pending' && 'bg-amber-500',
             saveStatus === 'error' && 'bg-destructive',
             saveStatus === 'idle' && 'bg-muted-foreground',
           )}

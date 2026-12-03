@@ -10,6 +10,7 @@ import {
 import { useEditorActorRef, useEditorSelector } from '@/stores';
 import { ExecutionEditor } from './ExecutionEditor';
 import { ExpressionEditor } from './ExpressionEditor';
+import { FlowMetaPanel } from './FlowMetaPanel';
 import { VariablesPanel } from './VariablesPanel';
 
 const fieldClass =
@@ -371,6 +372,7 @@ export function Inspector() {
           </div>
         ) : (
           <div className="space-y-4">
+            <FlowMetaPanel />
             <VariablesPanel editable />
             <div className="space-y-2 border-t pt-3 text-xs text-muted-foreground">
               <p>从节点输出端口拖到空白处，可以创建并自动连接下一个节点。</p>
