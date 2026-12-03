@@ -78,6 +78,12 @@ export function NodeAddButton({
   );
 }
 
+interface ExtraSourceHandle {
+  id: string;
+  label?: string;
+  tone?: 'sky' | 'amber';
+}
+
 interface NodeShellProps {
   id: string;
   label: string;
@@ -91,6 +97,7 @@ interface NodeShellProps {
   showSource?: boolean;
   showError?: boolean;
   addHandle?: string;
+  sourceHandles?: ExtraSourceHandle[];
   children?: ReactNode;
 }
 
@@ -107,6 +114,7 @@ export function NodeShell({
   showSource = true,
   showError = false,
   addHandle,
+  sourceHandles,
   children,
 }: NodeShellProps) {
   const visual = useRunNodeVisual(id);
@@ -183,13 +191,47 @@ export function NodeShell({
         </div>
       )}
 
-      {showSource && (
-        <Handle
-          type="source"
-          position={Position.Bottom}
-          id="out"
-          className="size-2.5 border-2 border-background bg-primary"
-        />
+      {sourceHandles && sourceHandles.length > 0 ? (
+        <>
+          <div className="relative h-4 border-t px-2 pt-0.5 text-[10px] text-muted-foreground">
+            {sourceHandles.map((handle, index) => (
+              <span
+                key={handle.id}
+                className="absolute max-w-16 -translate-x-1/2 truncate"
+                style={{
+                  left: `${((index + 1) / (sourceHandles.length + 1)) * 100}%`,
+                }}
+                title={handle.label ?? handle.id}
+              >
+                {handle.label ?? handle.id}
+              </span>
+            ))}
+          </div>
+          {sourceHandles.map((handle, index) => (
+            <Handle
+              key={handle.id}
+              type="source"
+              position={Position.Bottom}
+              id={handle.id}
+              style={{
+                left: `${((index + 1) / (sourceHandles.length + 1)) * 100}%`,
+              }}
+              className={cn(
+                'size-2.5 border-2 border-background',
+                handle.tone === 'amber' ? 'bg-amber-500' : 'bg-sky-500',
+              )}
+            />
+          ))}
+        </>
+      ) : (
+        showSource && (
+          <Handle
+            type="source"
+            position={Position.Bottom}
+            id="out"
+            className="size-2.5 border-2 border-background bg-primary"
+          />
+        )
       )}
       {showError && (
         <Handle

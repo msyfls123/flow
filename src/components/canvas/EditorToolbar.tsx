@@ -4,12 +4,23 @@ import {
   FilePlus2,
   LayoutTemplate,
   Play,
-  Presentation,
+  Plus,
   Redo2,
+  RotateCcw,
   Save,
   Trash2,
   Undo2,
 } from 'lucide-react';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuShortcut,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import type { FlowNodeType } from '@/core/model';
 import { useEditorActorRef, useEditorSelector } from '@/stores';
 import { cn } from '@/lib/utils';
@@ -157,18 +168,39 @@ export function EditorToolbar({
 
       <span className="h-5 w-px bg-border" />
 
-      <div className="flex flex-wrap items-center gap-1">
-        {ADDABLE_NODES.map((node) => (
-          <button
-            key={node.type}
-            type="button"
-            className="rounded border border-border bg-background px-2 py-1 text-[11px] font-medium hover:bg-muted"
-            onClick={() => addNode(node.type)}
-          >
-            + {node.label}
-          </button>
-        ))}
-      </div>
+      <DropdownMenu>
+        <DropdownMenuTrigger className="flex items-center gap-1 rounded border border-border bg-background px-2 py-1 text-[11px] font-medium outline-none hover:bg-muted aria-expanded:bg-muted">
+          <Plus className="size-3.5" />
+          新建节点
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="start" className="w-48">
+          <DropdownMenuGroup>
+            <DropdownMenuLabel>基础节点</DropdownMenuLabel>
+            {ADDABLE_NODES.slice(0, 4).map((node) => (
+              <DropdownMenuItem
+                key={node.type}
+                onClick={() => addNode(node.type)}
+              >
+                {node.label}
+                <DropdownMenuShortcut>{node.type}</DropdownMenuShortcut>
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuGroup>
+          <DropdownMenuSeparator />
+          <DropdownMenuGroup>
+            <DropdownMenuLabel>逻辑节点</DropdownMenuLabel>
+            {ADDABLE_NODES.slice(4).map((node) => (
+              <DropdownMenuItem
+                key={node.type}
+                onClick={() => addNode(node.type)}
+              >
+                {node.label}
+                <DropdownMenuShortcut>{node.type}</DropdownMenuShortcut>
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuGroup>
+        </DropdownMenuContent>
+      </DropdownMenu>
 
       <span className="h-5 w-px bg-border" />
 
@@ -248,7 +280,7 @@ export function EditorToolbar({
           }
         }}
       >
-        <Presentation className="size-3.5" />
+        <RotateCcw className="size-3.5" />
       </button>
 
       <span className="h-5 w-px bg-border" />

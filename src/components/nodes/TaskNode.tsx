@@ -18,18 +18,41 @@ function executionLabel(data: FlowNode['data']): string {
 }
 
 export function TaskNode({ id, data, selected }: NodeProps<FlowNode>) {
+  const execution = data.execution;
+  const wait = execution?.kind === 'wait' ? execution.wait : undefined;
+  const isEventWait = wait != null && wait.kind !== 'delay';
+  const sourceHandles =
+    wait && wait.kind !== 'delay'
+      ? [
+          ...wait.events.map((event) => ({
+            id: `out:event:${event.name}`,
+            label: event.label ?? event.name,
+            tone: 'sky' as const,
+          })),
+          ...(wait.timeoutMs
+            ? [{ id: 'out:timeout', label: '超时', tone: 'amber' as const }]
+            : []),
+        ]
+      : undefined;
+
+  const subtitle =
+    wait && wait.kind !== 'delay'
+      ? `等待 · ${wait.kind} · ${wait.events.length} 个事件`
+      : executionLabel(data);
+
   return (
     <NodeShell
       id={id}
       label={data.label}
       badge="Task"
-      subtitle={executionLabel(data)}
+      subtitle={subtitle}
       tone="blue"
       selected={selected}
       showTarget
-      showSource
-      showError
-      addHandle="out"
+      showSource={!isEventWait}
+      showError={wait == null}
+      addHandle={isEventWait ? undefined : 'out'}
+      sourceHandles={sourceHandles}
     />
   );
 }

@@ -1,5 +1,11 @@
-import { useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuShortcut,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import {
   defaultActionRegistry,
   listActions,
@@ -215,8 +221,6 @@ function InstantSteps({
   steps: ActionStep[];
   onChange: (steps: ActionStep[]) => void;
 }) {
-  const [menu, setMenu] = useState<{ left: number; top: number } | null>(null);
-
   const addStep = (type: 'data.set' | 'data.template') => {
     const prefix = type === 'data.set' ? 'set' : 'template';
     let index = steps.length + 1;
@@ -232,67 +236,32 @@ function InstantSteps({
         assignTo: '',
       },
     ]);
-    setMenu(null);
   };
 
   return (
     <div>
       <div className="flex items-center justify-between">
         <div className={labelClass}>写入变量（按顺序执行）</div>
-        <button
-          type="button"
-          aria-label="添加步骤"
-          title="添加步骤"
-          className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
-          onClick={(event) => {
-            if (menu) {
-              setMenu(null);
-              return;
-            }
-            const rect = event.currentTarget.getBoundingClientRect();
-            setMenu({
-              left: Math.max(8, Math.min(rect.right - 192, window.innerWidth - 200)),
-              top: Math.min(rect.bottom + 4, window.innerHeight - 120),
-            });
-          }}
-        >
-          <Plus className="size-3.5" />
-        </button>
-      </div>
-
-      {menu && (
-        <>
-          <div
-            className="fixed inset-0 z-40"
-            onClick={() => setMenu(null)}
-          />
-          <div
-            className="fixed z-50 w-48 rounded-md border bg-card p-1 text-card-foreground shadow-xl"
-            style={menu}
+        <DropdownMenu>
+          <DropdownMenuTrigger
+            aria-label="添加步骤"
+            title="添加步骤"
+            className="rounded p-0.5 text-muted-foreground outline-none hover:bg-muted hover:text-foreground"
           >
-            <button
-              type="button"
-              className="flex w-full items-center justify-between gap-2 rounded px-2 py-1 text-left text-[11px] hover:bg-muted"
-              onClick={() => addStep('data.set')}
-            >
+            <Plus className="size-3.5" />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-52">
+            <DropdownMenuItem onClick={() => addStep('data.set')}>
               设置变量
-              <code className="font-mono text-[10px] text-muted-foreground">
-                data.set
-              </code>
-            </button>
-            <button
-              type="button"
-              className="flex w-full items-center justify-between gap-2 rounded px-2 py-1 text-left text-[11px] hover:bg-muted"
-              onClick={() => addStep('data.template')}
-            >
+              <DropdownMenuShortcut>data.set</DropdownMenuShortcut>
+            </DropdownMenuItem>
+            <DropdownMenuItem onClick={() => addStep('data.template')}>
               模板字符串
-              <code className="font-mono text-[10px] text-muted-foreground">
-                data.template
-              </code>
-            </button>
-          </div>
-        </>
-      )}
+              <DropdownMenuShortcut>data.template</DropdownMenuShortcut>
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
 
       <div className="mt-1 space-y-2">
         {steps.length === 0 && (
