@@ -23,6 +23,10 @@
     "FlowDO": {
       "type": "durable-object",
       "storage": "sqlite"
+    },
+    "FlowDurable": {
+      "type": "durable-object",
+      "state": "deleted"
     }
   },
   "r2_buckets": [

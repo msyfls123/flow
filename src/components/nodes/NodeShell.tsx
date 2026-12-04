@@ -119,6 +119,7 @@ export function NodeShell({
 }: NodeShellProps) {
   const visual = useRunNodeVisual(id);
   const active = visual === 'active';
+  const visited = visual === 'visited';
   const failed = visual === 'error';
 
   return (
@@ -128,6 +129,8 @@ export function NodeShell({
         compact ? 'w-[140px]' : 'w-[190px]',
         dashed && 'border-dashed',
         selected && 'ring-2 ring-primary ring-offset-2 ring-offset-background',
+        visited &&
+          'border-emerald-500 ring-2 ring-emerald-500 ring-offset-2 ring-offset-background',
         active &&
           'border-emerald-500 ring-2 ring-emerald-500 ring-offset-2 ring-offset-background shadow-[0_0_24px_rgba(16,185,129,0.25)]',
         failed &&

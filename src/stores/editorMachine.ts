@@ -36,6 +36,8 @@ export interface RunSnapshotView {
   vars: Record<string, unknown>;
   outcome?: string;
   errorNodeId?: string;
+  /** Node ids entered so far in this run, used for the visited trail. */
+  visited: string[];
   at: number;
 }
 
@@ -691,6 +693,7 @@ export const editorMachine = setup({
         vars: Record<string, unknown>;
         outcome?: string;
         errorNodeId?: string;
+        visited?: string[];
       }>(),
       RUN_CLEAR: types<{}>(),
       SAVE_SUCCESS: types<{
@@ -1118,6 +1121,7 @@ export const editorMachine = setup({
               vars: event.vars,
               outcome: event.outcome,
               errorNodeId: event.errorNodeId,
+              visited: event.visited ?? [],
               at: Date.now(),
             },
           },

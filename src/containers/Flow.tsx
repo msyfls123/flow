@@ -124,6 +124,10 @@ export function Flow({
     () => collectActiveNodeIds(lastRun?.value),
     [lastRun?.value],
   );
+  const visitedNodeIds = useMemo(
+    () => new Set(lastRun?.visited ?? []),
+    [lastRun?.visited],
+  );
   const { fitView, getIntersectingNodes } = useReactFlow<FlowNode, FlowEdge>();
   const [pendingConnection, setPendingConnection] =
     useState<PendingConnection | null>(null);
@@ -303,6 +307,7 @@ export function Flow({
       <div className="relative min-w-0 flex-1">
         <RunHighlightProvider
           activeIds={activeNodeIds}
+          visitedIds={visitedNodeIds}
           errorNodeId={lastRun?.errorNodeId}
         >
         <ReactFlow

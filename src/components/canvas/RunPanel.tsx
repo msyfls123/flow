@@ -21,7 +21,8 @@ interface RunSession {
 interface RunSnapshot {
   status: string;
   value: unknown;
-  context: { meta?: { outcome?: string } } & Record<string, unknown>;
+  context: { meta?: { outcome?: string; errorNodeId?: string } } &
+    Record<string, unknown>;
 }
 
 interface RunActor {
@@ -156,10 +157,14 @@ export function RunPanel({
   const [eventName, setEventName] = useState('');
   const [eventPayload, setEventPayload] = useState('{}');
   const [error, setError] = useState<string | null>(null);
+  const [stopped, setStopped] = useState(false);
   const [runVars, setRunVars] = useState<Record<string, unknown>>(() =>
     initialRunVars(doc),
   );
   const actorRef = useRef<RunActor | null>(null);
+  const subscriptionRef = useRef<{ unsubscribe: () => void } | null>(null);
+  const visitedRef = useRef<string[]>([]);
+  const visitedSet = useRef<Set<string>>(new Set());
   const logViewportRef = useRef<HTMLDivElement | null>(null);
   const logId = useRef(0);
   const handledRequest = useRef(0);
@@ -179,29 +184,45 @@ export function RunPanel({
   );
 
   const stop = useCallback(() => {
-    if (actorRef.current) {
-      actorRef.current.stop();
-      actorRef.current = null;
-    }
-    setSession(null);
-  }, []);
-
-  const start = useCallback(() => {
+    subscriptionRef.current?.unsubscribe();
+    subscriptionRef.current = null;
     if (actorRef.current) {
       actorRef.current.stop();
       actorRef.current = null;
     }
     editorRef.send({ type: 'RUN_CLEAR' });
+    setSession(null);
+    setSnapshot(null);
+    setStopped(true);
+    appendLog('status', '运行已停止');
+  }, [appendLog, editorRef]);
+
+  const start = useCallback(() => {
+    subscriptionRef.current?.unsubscribe();
+    subscriptionRef.current = null;
+    if (actorRef.current) {
+      actorRef.current.stop();
+      actorRef.current = null;
+    }
+    editorRef.send({ type: 'RUN_CLEAR' });
+    visitedRef.current = [];
+    visitedSet.current = new Set();
 
     const result = compileFlow(doc, {
       initialVars: resolveRunVars(doc, runVars),
-      onStateEnter: (nodeId) =>
-        appendLog('state', `状态 → ${stateLabel(doc, nodeId)}`),
+      onStateEnter: (nodeId) => {
+        if (!visitedSet.current.has(nodeId)) {
+          visitedSet.current.add(nodeId);
+          visitedRef.current.push(nodeId);
+        }
+        appendLog('state', `状态 → ${stateLabel(doc, nodeId)}`);
+      },
     });
     setDiagnostics(result.diagnostics);
     setError(null);
     setLogs([]);
     setSnapshot(null);
+    setStopped(false);
 
     if (!result.ok || !result.machine) {
       setSession(null);
@@ -221,7 +242,7 @@ export function RunPanel({
     const actor = createActor(result.machine) as unknown as RunActor;
     actorRef.current = actor;
 
-    actor.subscribe((next) => {
+    subscriptionRef.current = actor.subscribe((next) => {
       setSnapshot(next);
       const context = next.context as {
         vars?: Record<string, unknown>;
@@ -234,6 +255,7 @@ export function RunPanel({
         vars: context?.vars ?? {},
         outcome: context?.meta?.outcome,
         errorNodeId: context?.meta?.errorNodeId,
+        visited: [...visitedRef.current],
       });
       if (next.status !== 'active') {
         appendLog(
@@ -266,6 +288,8 @@ export function RunPanel({
 
   useEffect(
     () => () => {
+      subscriptionRef.current?.unsubscribe();
+      subscriptionRef.current = null;
       if (actorRef.current) {
         actorRef.current.stop();
         actorRef.current = null;
@@ -276,8 +300,10 @@ export function RunPanel({
 
   if (!open) return null;
 
-  const status =
-    snapshot?.status === 'done' && snapshot.context.meta?.outcome === 'failure'
+  const status = stopped
+    ? 'stopped'
+    : snapshot?.status === 'done' &&
+        snapshot.context.meta?.outcome === 'failure'
       ? 'error'
       : (snapshot?.status ?? (session ? 'active' : undefined));
   const events = waitEventNames(doc);

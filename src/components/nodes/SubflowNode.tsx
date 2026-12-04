@@ -21,6 +21,7 @@ export function SubflowNode({ id, data, selected }: NodeProps<FlowNode>) {
   const collapsed = Boolean(data.ui?.collapsed);
   const visual = useRunNodeVisual(id);
   const active = visual === 'active';
+  const visited = visual === 'visited';
   const failed = visual === 'error';
 
   return (
@@ -28,6 +29,8 @@ export function SubflowNode({ id, data, selected }: NodeProps<FlowNode>) {
       className={cn(
         'group pointer-events-none relative h-full w-full rounded-xl border-2 border-dashed border-violet-500/40 bg-violet-500/5 text-card-foreground shadow-sm',
         selected && 'border-violet-500 ring-2 ring-primary ring-offset-2 ring-offset-background',
+        visited &&
+          'border-emerald-500 bg-emerald-500/5 ring-2 ring-emerald-500 ring-offset-2 ring-offset-background',
         active &&
           'border-emerald-500 bg-emerald-500/5 ring-2 ring-emerald-500 ring-offset-2 ring-offset-background shadow-[0_0_24px_rgba(16,185,129,0.25)]',
         failed &&
