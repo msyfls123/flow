@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createActor } from 'xstate';
-import { CircleStop, Play, Send, X } from 'lucide-react';
+import { CircleStop, ExternalLink, Play, Send, X } from 'lucide-react';
 import type { FlowDocument } from '@/core/model';
 import type { Diagnostic } from '@/core/validation';
 import { compileFlow } from '@/core/compiler';
+import type { RunStateView, ServerRunStatus } from '@/core/run/types';
+import { getFlowRepository } from '@/core/persistence';
 import { useEditorActorRef, useEditorSelector } from '@/stores';
 import { cn } from '@/lib/utils';
 
@@ -79,6 +81,8 @@ function statusLabel(status: string | undefined): string {
   switch (status) {
     case 'active':
       return '运行中';
+    case 'waiting':
+      return '等待中';
     case 'done':
       return '已完成';
     case 'error':
@@ -87,6 +91,23 @@ function statusLabel(status: string | undefined): string {
       return '已停止';
     default:
       return '未运行';
+  }
+}
+
+function cloudSnapshotStatus(status: ServerRunStatus): string {
+  switch (status) {
+    case 'running':
+    case 'pending':
+      return 'active';
+    case 'waiting':
+      return 'waiting';
+    case 'succeeded':
+      return 'done';
+    case 'failed':
+    case 'timed_out':
+      return 'error';
+    case 'cancelled':
+      return 'stopped';
   }
 }
 
@@ -150,6 +171,9 @@ export function RunPanel({
 }) {
   const doc = useEditorSelector((snapshot) => snapshot.context.doc);
   const editorRef = useEditorActorRef();
+  const cloud = getFlowRepository().mode === 'cloud';
+  const [cloudRunId, setCloudRunId] = useState<string | null>(null);
+  const [cloudState, setCloudState] = useState<RunStateView | null>(null);
   const [session, setSession] = useState<RunSession | null>(null);
   const [snapshot, setSnapshot] = useState<RunSnapshot | null>(null);
   const [logs, setLogs] = useState<RunLog[]>([]);
@@ -183,7 +207,64 @@ export function RunPanel({
     [],
   );
 
+  const applyCloudState = useCallback(
+    (state: RunStateView) => {
+      setCloudState(state);
+      setSession({ startedAt: state.startedAt });
+      setSnapshot({
+        status: cloudSnapshotStatus(state.status),
+        value: state.value,
+        context: {
+          vars: state.vars,
+          meta: {
+            outcome: state.outcome,
+            errorNodeId: state.errorNodeId,
+          },
+        },
+      });
+      setLogs(
+        state.events.map((event) => ({
+          id: event.seq,
+          at: event.at,
+          kind:
+            event.type === 'state'
+              ? 'state'
+              : event.type === 'event'
+                ? 'event'
+                : 'status',
+          text: event.text,
+        })),
+      );
+      editorRef.send({
+        type: 'RUN_SNAPSHOT',
+        // Map server statuses onto the editor's canonical run statuses so the
+        // node highlight and VariablesPanel behave the same in both modes.
+        status: cloudSnapshotStatus(state.status),
+        value: state.value,
+        vars: state.vars,
+        outcome: state.outcome,
+        errorNodeId: state.errorNodeId,
+        visited: state.visited,
+      });
+    },
+    [editorRef],
+  );
+
   const stop = useCallback(() => {
+    if (cloudRunId) {
+      void fetch(`/api/runs/${cloudRunId}/cancel`, {
+        method: 'POST',
+      }).catch(() => undefined);
+      setCloudRunId(null);
+      setCloudState(null);
+      editorRef.send({ type: 'RUN_CLEAR' });
+      setSession(null);
+      setSnapshot(null);
+      setStopped(true);
+      appendLog('status', '运行已停止');
+      return;
+    }
+
     subscriptionRef.current?.unsubscribe();
     subscriptionRef.current = null;
     if (actorRef.current) {
@@ -195,9 +276,78 @@ export function RunPanel({
     setSnapshot(null);
     setStopped(true);
     appendLog('status', '运行已停止');
-  }, [appendLog, editorRef]);
+  }, [appendLog, cloudRunId, editorRef]);
+
+  const startCloud = useCallback(async () => {
+    if (cloudRunId) {
+      void fetch(`/api/runs/${cloudRunId}/cancel`, {
+        method: 'POST',
+      }).catch(() => undefined);
+    }
+    setCloudRunId(null);
+    setCloudState(null);
+    setError(null);
+    setLogs([]);
+    setSnapshot(null);
+    setStopped(false);
+    editorRef.send({ type: 'RUN_CLEAR' });
+
+    const result = compileFlow(doc, {
+      initialVars: resolveRunVars(doc, runVars),
+    });
+    setDiagnostics(result.diagnostics);
+    if (!result.ok || !result.machine) {
+      setSession(null);
+      setError(
+        result.diagnostics.find((item) => item.severity === 'error')?.message ??
+          '流程无法编译',
+      );
+      return;
+    }
+
+    try {
+      const response = await fetch('/api/runs', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          flowId: doc.id,
+          // Send the in-editor document so a run reflects the latest edits even
+          // if the autosave chunk has not been flushed yet.
+          doc,
+          baseVersion: doc.version,
+          vars: resolveRunVars(doc, runVars),
+        }),
+      });
+      if (!response.ok) {
+        const body = (await response.json().catch(() => null)) as {
+          error?: { message?: string };
+        } | null;
+        setSession(null);
+        setError(body?.error?.message ?? '启动运行失败');
+        return;
+      }
+      const state = (await response.json()) as RunStateView;
+      applyCloudState(state);
+      if (
+        !['succeeded', 'failed', 'cancelled', 'timed_out'].includes(
+          state.status,
+        )
+      ) {
+        setCloudRunId(state.id);
+      }
+    } catch (startError) {
+      setSession(null);
+      setError(
+        startError instanceof Error ? startError.message : '启动运行失败',
+      );
+    }
+  }, [applyCloudState, cloudRunId, doc, editorRef, runVars]);
 
   const start = useCallback(() => {
+    if (cloud) {
+      void startCloud();
+      return;
+    }
     subscriptionRef.current?.unsubscribe();
     subscriptionRef.current = null;
     if (actorRef.current) {
@@ -268,10 +418,54 @@ export function RunPanel({
     });
 
     actor.start();
-  }, [appendLog, doc, editorRef, runVars]);
+  }, [appendLog, cloud, doc, editorRef, runVars, startCloud]);
+
+  useEffect(() => {
+    if (!open || !cloudRunId) return;
+    let cancelled = false;
+
+    const load = async () => {
+      try {
+        const response = await fetch(`/api/runs/${cloudRunId}`);
+        if (!response.ok) {
+          const body = (await response.json().catch(() => null)) as {
+            error?: { message?: string };
+          } | null;
+          throw new Error(body?.error?.message ?? '读取运行失败');
+        }
+        const state = (await response.json()) as RunStateView;
+        if (cancelled) return;
+        applyCloudState(state);
+        if (
+          ['succeeded', 'failed', 'cancelled', 'timed_out'].includes(
+            state.status,
+          )
+        ) {
+          setCloudRunId(null);
+        }
+      } catch (pollError) {
+        if (!cancelled) {
+          setError(
+            pollError instanceof Error ? pollError.message : '读取运行失败',
+          );
+        }
+      }
+    };
+
+    void load();
+    const timer = window.setInterval(() => {
+      void load();
+    }, 1000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [applyCloudState, cloudRunId, open]);
+
 
   useEffect(() => {
     setRunVars(initialRunVars(doc));
+    // `doc.variables` identity changes only when the variable schema changes.
   }, [doc.variables]);
 
   useEffect(() => {
@@ -306,16 +500,19 @@ export function RunPanel({
         snapshot.context.meta?.outcome === 'failure'
       ? 'error'
       : (snapshot?.status ?? (session ? 'active' : undefined));
-  const events = waitEventNames(doc);
+  const events = cloud
+    ? [...new Set((cloudState?.waitingEvents ?? []).map((item) => item.name))]
+    : waitEventNames(doc);
+  const canRun = cloud ? Boolean(cloudRunId) : Boolean(session);
 
-  const sendEvent = () => {
-    if (!actorRef.current) {
-      setError('请先运行流程');
-      return;
-    }
+  const sendEvent = async () => {
     const name = eventName.trim();
     if (!name) {
       setError('请输入事件名');
+      return;
+    }
+    if (!canRun) {
+      setError('请先运行流程');
       return;
     }
     let payload: Record<string, unknown> = {};
@@ -332,6 +529,45 @@ export function RunPanel({
       return;
     }
 
+    if (cloud) {
+      if (!cloudRunId) return;
+      try {
+        const response = await fetch(`/api/runs/${cloudRunId}/events`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            type: name,
+            payload,
+            eventId: crypto.randomUUID(),
+          }),
+        });
+        const body = (await response.json().catch(() => null)) as
+          | RunStateView
+          | {
+              error?: { message?: string; details?: { state?: RunStateView } };
+            }
+          | null;
+        if (!response.ok) {
+          const failure = body as {
+            error?: { message?: string; details?: { state?: RunStateView } };
+          } | null;
+          if (failure?.error?.details?.state) {
+            applyCloudState(failure.error.details.state);
+          }
+          setError(failure?.error?.message ?? '发送事件失败');
+          return;
+        }
+        applyCloudState(body as RunStateView);
+        setError(null);
+      } catch (sendError) {
+        setError(
+          sendError instanceof Error ? sendError.message : '发送事件失败',
+        );
+      }
+      return;
+    }
+
+    if (!actorRef.current) return;
     // Log before sending: XState processes the event synchronously and the
     // entry hooks can append several state logs during `send`.
     appendLog('event', `↑ ${name} ${formatValue(payload)}`);
@@ -350,6 +586,11 @@ export function RunPanel({
     <div className="absolute inset-x-2 bottom-2 z-30 flex max-h-[45vh] flex-col rounded-lg border bg-card/95 text-card-foreground shadow-xl backdrop-blur">
       <div className="flex items-center gap-2 border-b px-3 py-2">
         <span className="text-xs font-semibold">运行</span>
+        {cloud && (
+          <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+            服务端
+          </span>
+        )}
         <span
           className={cn(
             'rounded px-1.5 py-0.5 text-[10px] font-medium',
@@ -379,7 +620,7 @@ export function RunPanel({
           <button
             type="button"
             className={buttonClass}
-            disabled={!session}
+            disabled={!canRun}
             onClick={stop}
           >
             <CircleStop className="size-3.5" />
@@ -531,6 +772,44 @@ export function RunPanel({
             </details>
           )}
 
+          {cloud && cloudState && cloudState.approvals.length > 0 && (
+            <div>
+              <div className="mb-1 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
+                待审批（{cloudState.approvals.length}）
+              </div>
+              <ul className="space-y-1">
+                {cloudState.approvals.map((approval) => (
+                  <li
+                    key={`${approval.nodeId}:${approval.eventName}`}
+                    className="rounded border border-border bg-background px-2 py-1"
+                  >
+                    <div className="flex items-center justify-between gap-2 text-[10px]">
+                      <span
+                        className="truncate font-medium"
+                        title={approval.nodeId}
+                      >
+                        {stateLabel(doc, approval.nodeId)}
+                      </span>
+                      <span className="shrink-0 font-mono text-muted-foreground">
+                        {approval.eventName}
+                      </span>
+                    </div>
+                    <a
+                      href={approval.url}
+                      target="_blank"
+                      rel="noreferrer"
+                      title="打开审批链接"
+                      className="mt-1 inline-flex items-center gap-1 text-[10px] text-blue-600 hover:underline"
+                    >
+                      <ExternalLink className="size-3" />
+                      打开审批链接
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
           <div>
             <div className="mb-1 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
               发送事件
@@ -548,7 +827,7 @@ export function RunPanel({
                 aria-label="发送事件"
                 title="发送事件"
                 className={buttonClass}
-                disabled={!session}
+                disabled={!canRun}
                 onClick={sendEvent}
               >
                 <Send className="size-3.5" />

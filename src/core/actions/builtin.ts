@@ -31,7 +31,7 @@ function withDemo<T extends z.ZodRawShape>(schema: z.ZodObject<T>) {
   return schema.extend(demoExtras);
 }
 
-function renderTemplate(
+export function renderTemplate(
   template: string,
   vars: Record<string, unknown>,
 ): string {

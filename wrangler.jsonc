@@ -16,11 +16,19 @@
       {
         "name": "FLOW_DO",
         "class_name": "FlowDO"
+      },
+      {
+        "name": "RUN_DO",
+        "class_name": "RunDO"
       }
     ]
   },
   "exports": {
     "FlowDO": {
+      "type": "durable-object",
+      "storage": "sqlite"
+    },
+    "RunDO": {
       "type": "durable-object",
       "storage": "sqlite"
     },

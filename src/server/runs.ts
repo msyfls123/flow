@@ -1,0 +1,23 @@
+import type {
+  RunEventInput,
+  RunStartInput,
+  RunStateView,
+} from '@/core/run/types';
+import type { RunEventResult } from './RunDO';
+
+export interface RunDoStub {
+  start(input: RunStartInput): Promise<RunStateView>;
+  getState(ownerId?: string): Promise<RunStateView>;
+  sendEvent(input: RunEventInput): Promise<RunEventResult>;
+  cancel(ownerId: string): Promise<RunStateView>;
+  handleApproval(
+    token: string,
+  ): Promise<
+    | { ok: true; state: RunStateView }
+    | { ok: false; code: string; message: string }
+  >;
+}
+
+export function runStub(env: Env, id: string): RunDoStub {
+  return env.RUN_DO.get(env.RUN_DO.idFromName(id)) as unknown as RunDoStub;
+}

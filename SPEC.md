@@ -147,7 +147,7 @@ flowchart TB
 ### 3.5 Cloudflare 资源
 
 ```jsonc
-// wrangler.jsonc（M5 实际配置）
+// wrangler.jsonc（M6 实际配置）
 {
   "name": "flow",
   "main": "src/index.ts",
@@ -161,10 +161,15 @@ flowchart TB
   ],
 
   "durable_objects": {
-    "bindings": [{ "name": "FLOW_DO", "class_name": "FlowDO" }]
+    "bindings": [
+      { "name": "FLOW_DO", "class_name": "FlowDO" },
+      { "name": "RUN_DO", "class_name": "RunDO" }
+    ]
   },
   "exports": {
-    "FlowDO": { "type": "durable-object", "storage": "sqlite" }
+    "FlowDO": { "type": "durable-object", "storage": "sqlite" },
+    "RunDO": { "type": "durable-object", "storage": "sqlite" },
+    "FlowDurable": { "type": "durable-object", "state": "deleted" }
   },
 
   "r2_buckets": [
@@ -173,7 +178,9 @@ flowchart TB
 }
 ```
 
-> M6 会追加 `RUN_DO`、`AI` 与 `send_email` 绑定。
+> M6 已加入 `RUN_DO`（SQLite DO）与 `AI`（Workers AI）绑定。邮件通过可选的
+> `EMAIL` 绑定发送；未配置时 `email.send` 返回 `simulated: true`，不阻塞运行。
+> `FLOW_ASSETS` 直接复用 M5 的 R2 bucket。
 
 > **部署前提**：`astro.config.mjs` 必须设置 `output: 'server'`。默认的 `static` 输出会让 Cloudflare 适配器进入 assets-only 模式，生成 no-op worker；此时即使 `wrangler.jsonc` 配置了 Durable Object，也会因为入口文件不导出 DO 类而报错。server 模式下，`src/index.ts` 作为 `main` 时必须显式导出 DO 类。
 
@@ -183,10 +190,10 @@ flowchart TB
 | --- | --- |
 | `AUTH_COOKIE_NAME` | 可选，覆盖共享会话 Cookie 名（本地开发） |
 | `LOGIN_URL` | 可选，登录 worker 地址，默认 `https://login.ebichu.cc` |
-| `APPROVAL_SECRET` | 审批链接 HMAC 密钥（M6） |
-| `AI_GATEWAY_URL` | 可选，外部模型网关地址（M6） |
-| `AI_GATEWAY_TOKEN` | 可选，模型网关 Token（M6） |
-| `RESEND_API_KEY` | 可选，若不用 Cloudflare Email Routing（M6） |
+| `APPROVAL_SECRET` | 可选；当前实现改为每个 run 随机生成密钥并存入 `run.secret`，无需配置 |
+| `AI_GATEWAY_URL` | 可选，外部模型网关地址（M7） |
+| `AI_GATEWAY_TOKEN` | 可选，模型网关 Token（M7） |
+| `RESEND_API_KEY` | 可选，若不用 Cloudflare Email Routing（M7） |
 
 ## 4. 核心数据模型
 
@@ -1802,8 +1809,10 @@ Astro 端点要求：
 - 写操作校验 `Origin` / CSRF token（M7 收尾）；当前通过会话 Cookie + 同源
   `SameSite=Lax` 与 ownership 校验防护。
 
-> M5 已实现 `flows` CRUD、versions、duplicate、assets 与 `/api/me`；
-> `runs` 与 `approvals` 属于 M6。
+> M5 已实现 `flows` CRUD、versions、duplicate、assets 与 `/api/me`。
+> M6 已实现 `runs` 四个端点与 `approvals` 回调；`POST /api/runs` 可选接收
+> `doc + baseVersion`，这样即使自动保存尚未 flush，运行也会使用编辑器中的
+> 最新文档（仍以 FlowDO 的 ownership 为准）。
 
 ### 11.8 一致性与冲突
 
@@ -1843,15 +1852,21 @@ Astro 端点要求：
 
 每次运行一个 DO：`env.RUN_DO.idFromName(runId)`。
 
+实际建表（`RunDO.migrate()`，构造函数内 `blockConcurrencyWhile`）：
+
 ```sql
 CREATE TABLE IF NOT EXISTS run (
   id TEXT PRIMARY KEY,
   flow_id TEXT NOT NULL,
   flow_version INTEGER NOT NULL,
   owner_id TEXT NOT NULL,
-  status TEXT NOT NULL,
-  context TEXT NOT NULL,
-  snapshot TEXT,
+  status TEXT NOT NULL,          -- pending/running/waiting/succeeded/failed/cancelled/timed_out
+  context TEXT NOT NULL,         -- { vars, meta }
+  snapshot TEXT,                 -- actor.getPersistedSnapshot()
+  flow_doc TEXT NOT NULL,        -- 启动时的文档快照（恢复时不依赖 FlowDO）
+  visited TEXT NOT NULL DEFAULT '[]',
+  origin TEXT NOT NULL DEFAULT '',
+  secret TEXT NOT NULL DEFAULT '', -- 审批 HMAC 密钥（每 run 随机）
   error TEXT,
   started_at INTEGER NOT NULL,
   finished_at INTEGER,
@@ -1861,20 +1876,25 @@ CREATE TABLE IF NOT EXISTS run (
 CREATE TABLE IF NOT EXISTS run_event (
   run_id TEXT NOT NULL,
   seq INTEGER NOT NULL,
-  type TEXT NOT NULL,
+  type TEXT NOT NULL,            -- state / event / status / approval / error
   node_id TEXT,
-  payload TEXT NOT NULL,
+  text TEXT,
+  payload TEXT,
   created_at INTEGER NOT NULL,
+  event_id TEXT,                 -- 幂等键
   PRIMARY KEY (run_id, seq)
 );
+CREATE UNIQUE INDEX IF NOT EXISTS idx_run_event_event_id
+  ON run_event (run_id, event_id) WHERE event_id IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS approval (
   id TEXT PRIMARY KEY,
   run_id TEXT NOT NULL,
   node_id TEXT NOT NULL,
   event_name TEXT NOT NULL,
-  status TEXT NOT NULL,
-  token_hash TEXT NOT NULL,
+  status TEXT NOT NULL,          -- pending / used
+  token_hash TEXT NOT NULL,      -- SHA-256(token)
+  nonce TEXT NOT NULL,
   expires_at INTEGER NOT NULL,
   created_at INTEGER NOT NULL
 );
@@ -1887,8 +1907,10 @@ CREATE TABLE IF NOT EXISTS timer (
 );
 ```
 
+对外投影类型见 `src/core/run/types.ts`：
+
 ```ts
-export type RunStatus =
+export type ServerRunStatus =
   | 'pending'
   | 'running'
   | 'waiting'
@@ -1897,37 +1919,57 @@ export type RunStatus =
   | 'cancelled'
   | 'timed_out';
 
-export interface RunInput {
+export interface RunStartInput {
+  runId: string;
   flowId: string;
   flowVersion: number;
   ownerId: string;
+  doc: FlowDocument;
   vars: Record<string, unknown>;
+  origin: string;
 }
 
-export interface RunSnapshot {
+export interface RunStateView {
   id: string;
   flowId: string;
   flowVersion: number;
-  status: RunStatus;
+  status: ServerRunStatus;
+  value: unknown;
   vars: Record<string, unknown>;
   currentNodeIds: string[];
+  visited: string[];
+  waitingEvents: RunWaitingEvent[];
+  outcome?: 'success' | 'failure';
+  errorNodeId?: string;
   error?: { code: string; message: string };
   startedAt: number;
   finishedAt?: number;
+  events: RunEventView[];
+  approvals: RunApprovalLink[];
 }
 
-export type FlowEvent =
-  | { type: 'CANCEL' }
-  | { type: 'TIMEOUT' }
-  | { type: string; payload?: unknown; eventId?: string };
+export type RunEventResult =
+  | { ok: true; state: RunStateView }
+  | { ok: false; code: string; message: string; state: RunStateView };
+```
 
-export class RunDO extends DurableObject<Env> {
-  async start(input: RunInput): Promise<RunSnapshot>;
-  async sendEvent(event: FlowEvent): Promise<RunSnapshot>;
-  async getSnapshot(): Promise<RunSnapshot>;
-  async cancel(): Promise<RunSnapshot>;
+`RunDO` 的 RPC 接口（`src/server/runs.ts` 显式声明，避免 React Flow 类型
+不满足 `Rpc.Serializable` 而被推断成 `never`）：
+
+```ts
+class RunDO {
+  start(input: RunStartInput): Promise<RunStateView>;
+  getState(ownerId?: string): Promise<RunStateView>;
+  sendEvent(input: RunEventInput): Promise<RunEventResult>;
+  cancel(ownerId: string): Promise<RunStateView>;
+  handleApproval(token: string): Promise<{ ok: true; state: RunStateView } | { ok: false; code: string; message: string }>;
 }
 ```
+
+> M6 已实现：每个 run 一个 DO（`idFromName(runId)`），启动时把文档快照写入
+> `flow_doc`，恢复时直接使用它重新编译，不依赖 FlowDO 版本是否仍存在。
+> 状态由 `deriveStatus()` 从 actor snapshot 推导：`done` + `meta.outcome`、
+> `error`、以及「当前叶子状态是 wait 节点」→ `waiting`。
 
 ### 12.3 Actor 持久化与时钟
 
@@ -1943,6 +1985,9 @@ export class RunDO extends DurableObject<Env> {
   - 这样 DO 驱逐/重启后定时器不丢失。
 - 事件日志只用于 UI 时间线与审计，恢复以 snapshot 为准。
 
+> M6 实际实现：`ensureActor()` 从 `run.flow_doc` 用 `compileFlow(doc, { mode: 'cloud', registry, actors, onStateEnter })` 重建机器；已有 snapshot 时用 `restoreActor(machine, snapshot, { clock })`（`xstate/persist`）恢复，否则 `createActor(machine, { clock })`。`clock` 把 `setTimeout` 写入 `timer` 表并调用 `ctx.storage.setAlarm`；`alarm()` 回放到期函数并清理。
+> 已知限制：XState 的 `after` 定时器在 DO 驱逐后不会被 snapshot 携带；恢复后如果没有重新进入该状态，原延迟不会自动重排（当前 Demo 的人工/事件等待不依赖此路径）。
+
 ### 12.4 事件与审批
 
 - 外部事件通过 `POST /api/runs/:id/events` 进入 RunDO：
@@ -1955,6 +2000,16 @@ export class RunDO extends DurableObject<Env> {
   - 数据库存 `token_hash`，单次使用；
   - 过期或已使用返回 410。
 - 审批邮件包含「通过」「驳回」两个链接；链接直接 POST 到 Worker（或落地页再 POST）。
+
+> M6 实际实现：token 形如 `runId.nonce.hmac`，HMAC 输入为
+> `runId:nodeId:eventName:nonce`，密钥为 run 启动时随机生成并存入
+> `run.secret`（无需额外 `APPROVAL_SECRET`）。`GET /api/approvals/:token`
+> 返回确认页，`POST` 才真正提交；`approval.token_hash` 单次使用，过期返回 410。
+> 事件白名单取自当前等待节点声明的 `wait.events`；`POST /api/runs/:id/events`
+> 支持 `eventId` 幂等键，重复提交返回同一状态。
+>
+> 云端 RunPanel 每 1s 轮询 `GET /api/runs/:id` 并同步：事件时间线、当前状态、
+> 经过节点高亮、错误节点红框、以及「待审批」链接列表。
 
 ```mermaid
 sequenceDiagram
@@ -2261,7 +2316,7 @@ src/
 | M3 编译 | `compileFlow`、逻辑节点、fork/join、导出 XState config、Demo 运行、内置演示流程 | 需求 5 与「直接作为配置」验收通过 · **已实现** |
 | M4 动作 | 动作注册表、内置动作、Demo mock、运行时间线 | 需求 3 的 Demo 部分验收通过 · **已实现** |
 | M5 云端持久化 | Auth 适配、FlowDO、D1 `flow_index` 索引、R2、API | 需求 6 的标准版保存/列表验收通过 · **已实现** |
-| M6 服务端运行 | RunDO、持久化 clock、审批邮件、事件 API | 人工审批闭环验收通过 |
+| M6 服务端运行 | RunDO、持久化 clock、审批邮件、事件 API | 人工审批闭环验收通过 · **已实现** |
 | M7 收尾 | 性能、可访问性、错误处理、文档、E2E | 质量门禁全绿 |
 
 ## 17. 验收标准
