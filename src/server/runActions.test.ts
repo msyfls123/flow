@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   describeEmailError,
+  isPrivateHost,
+  matchesAllowedHost,
   resolveEmailRouting,
   resolveRecipient,
 } from './runActions';
@@ -48,5 +50,37 @@ describe('email routing', () => {
     expect(message).toContain('flow@ebichu.cc');
     expect(message).toContain('E_SENDER_DOMAIN_NOT_CONFIGURED');
     expect(message).toContain('Email Sending');
+  });
+});
+
+describe('http request guards', () => {
+  it('blocks localhost, private ranges and metadata endpoints', () => {
+    expect(isPrivateHost('localhost')).toBe(true);
+    expect(isPrivateHost('app.localhost')).toBe(true);
+    expect(isPrivateHost('127.0.0.1')).toBe(true);
+    expect(isPrivateHost('0.0.0.0')).toBe(true);
+    expect(isPrivateHost('10.0.0.5')).toBe(true);
+    expect(isPrivateHost('172.16.0.1')).toBe(true);
+    expect(isPrivateHost('172.31.255.1')).toBe(true);
+    expect(isPrivateHost('192.168.1.1')).toBe(true);
+    expect(isPrivateHost('169.254.169.254')).toBe(true);
+    expect(isPrivateHost('::1')).toBe(true);
+    expect(isPrivateHost('fd00::1')).toBe(true);
+  });
+
+  it('allows public hosts', () => {
+    expect(isPrivateHost('example.com')).toBe(false);
+    expect(isPrivateHost('api.example.com')).toBe(false);
+    expect(isPrivateHost('172.32.0.1')).toBe(false);
+    expect(isPrivateHost('8.8.8.8')).toBe(false);
+  });
+
+  it('matches exact and wildcard allowlist rules', () => {
+    expect(matchesAllowedHost('api.example.com', 'api.example.com')).toBe(true);
+    expect(matchesAllowedHost('API.example.com', 'api.example.com')).toBe(true);
+    expect(matchesAllowedHost('api.example.com', '*.example.com')).toBe(true);
+    expect(matchesAllowedHost('example.com', '*.example.com')).toBe(true);
+    expect(matchesAllowedHost('evil-example.com', '*.example.com')).toBe(false);
+    expect(matchesAllowedHost('other.test', 'api.example.com')).toBe(false);
   });
 });

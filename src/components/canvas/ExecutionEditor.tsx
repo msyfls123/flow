@@ -161,6 +161,78 @@ function ActionFieldInput({
     );
   }
 
+  if (field.type === 'keyvalue') {
+    const rows: Array<[string, string]> =
+      value && typeof value === 'object' && !Array.isArray(value)
+        ? Object.entries(value as Record<string, unknown>).map(([key, item]) => [
+            key,
+            String(item ?? ''),
+          ])
+        : [];
+    const update = (next: Array<[string, string]>) => {
+      onChange(Object.fromEntries(next));
+    };
+
+    return (
+      <div className="space-y-1">
+        {rows.map(([name, item], index) => (
+          <div key={index} className="flex items-center gap-1">
+            <input
+              className={smallFieldClass}
+              aria-label={`${field.label} 名称 ${index + 1}`}
+              placeholder="Header"
+              value={name}
+              onChange={(event) =>
+                update(
+                  rows.map((row, rowIndex) =>
+                    rowIndex === index
+                      ? [event.target.value, row[1]]
+                      : row,
+                  ),
+                )
+              }
+            />
+            <input
+              className={smallFieldClass}
+              aria-label={`${field.label} 值 ${index + 1}`}
+              placeholder="值（支持模板）"
+              value={item}
+              onChange={(event) =>
+                update(
+                  rows.map((row, rowIndex) =>
+                    rowIndex === index
+                      ? [row[0], event.target.value]
+                      : row,
+                  ),
+                )
+              }
+            />
+            <button
+              type="button"
+              aria-label={`删除 ${field.label} ${index + 1}`}
+              title="删除"
+              className="rounded p-0.5 text-destructive hover:bg-destructive/10"
+              onClick={() =>
+                update(rows.filter((_, rowIndex) => rowIndex !== index))
+              }
+            >
+              <Trash2 className="size-3" />
+            </button>
+          </div>
+        ))}
+        <button
+          type="button"
+          aria-label={`添加 ${field.label}`}
+          className="flex items-center gap-1 text-[10px] text-muted-foreground hover:text-foreground"
+          onClick={() => update([...rows, ['', '']])}
+        >
+          <Plus className="size-3" />
+          添加 {field.label}
+        </button>
+      </div>
+    );
+  }
+
   return (
     <input
       className={smallFieldClass}

@@ -211,6 +211,7 @@ flowchart TB
 | `APPROVAL_SECRET` | 可选；当前实现改为每个 run 随机生成密钥并存入 `run.secret`，无需配置 |
 | `EMAIL_FROM` | 发件地址，必须属于已启用 Email Sending 的域名 |
 | `EMAIL_ALLOWED_RECIPIENTS` | 逗号分隔的收件人白名单；未列出的收件人会被重定向到第一项 |
+| `HTTP_ALLOWED_HOSTS` | 可选，逗号分隔的出站域名白名单（支持 `*.example.com`）；为空时仅阻断私网地址 |
 | `AI_GATEWAY_URL` | 可选，外部模型网关地址（M7） |
 | `AI_GATEWAY_TOKEN` | 可选，模型网关 Token（M7） |
 | `RESEND_API_KEY` | 可选，若不用 Cloudflare Email Sending（M7） |
@@ -780,10 +781,13 @@ const points = tree<LayoutNode>()
 - 画布高亮所有经过的节点（含父容器与内部状态）：经过节点统一使用 emerald 双层边框（border + ring），当前叶子节点额外显示 glow 与闪烁点；运行完成后保留路径，重新运行、重置流程或点击停止时清除。
 - RunPanel 的停止操作会终止 actor、清空画布高亮，并显示「已停止」状态与「运行已停止」日志。
 - 运行出错时高亮出错节点：invoke 失败会把 `meta.errorNodeId` 写入 context，画布用红色边框/指示点标记；RunPanel 状态显示为失败。
+- 运行面板打开即进入只读模式：工具栏（标题、撤销/重做、新建、布局、删除、模板重置）、画布拖拽/连线/重连/删除键、节点内联按钮与子流程缩放、Inspector 表单全部锁定，并显示「运行中已锁定」提示；仍可选择节点查看属性。
+- 关闭 RunPanel 会解除锁定并发送 `RUN_CLEAR` 清除 active/visited/error 高亮；本地运行会同时停止 actor，云端运行保持运行（轮询暂停，重新打开面板后恢复）。
+- RunPanel 右侧展示「运行时变量」：实时 `context.vars` 的 key、类型与实际值（本地订阅 / 云端轮询同步），无需在 Inspector 中查看。
 
 ### 6.10 变量查看与表达式辅助
 
-- Inspector 没有选中元素时显示变量面板：最近一次运行的 `context.vars`、声明变量、节点输出，包含值、类型与可直接插入的引用。
+- Inspector 没有选中元素时显示变量面板：声明变量与节点输出引用（可直接插入到表达式）；最近一次运行的 `context.vars` 实际值改为在 RunPanel 的「运行时变量」中查看。
 - 同一空状态提供「流程信息」：直接编辑 `meta.description` 与 `meta.tags`（回车/逗号添加标签，点击 × 删除），通过 `META_UPDATE` 进入文档、撤销栈与持久化。
 - 声明变量支持增删改：key、类型（`string/number/boolean/object/file/any`）、默认值、描述；通过 `VARIABLES_SET` 写入文档并参与持久化/撤销。
 - 运行时 vars 来自 editor context 的 `lastRun` 快照，不写入文档、不进入撤销栈、不参与持久化；重新运行时清空，重置流程时清空。
@@ -1403,7 +1407,7 @@ export type ActionRegistry = Map<string, ActionDefinition>;
 | `r2.putObject` | storage | cloud | `{ key, size, etag }` | 写入 R2，key 支持模板 |
 | `r2.getObject` | storage | cloud | `{ key, mime, size, url }` | 返回元信息与短期访问地址，不内联大文件 |
 | `email.send` | email | cloud / demo(mock) | `{ messageId }` | Email Routing 或第三方 provider |
-| `http.request` | http | both | `{ status, headers, body }` | 域名 allowlist、超时、响应大小限制 |
+| `http.request` | http | cloud(real) / demo(mock) | `{ status, headers, body }` | Cloud 发真实请求：可配 headers/body、超时、1MB 上限、可选域名白名单 |
 | `data.set` | data | both | 写入的值 | 字面量或 JSONata |
 | `data.template` | data | both | 渲染后的字符串/对象 | 字符串模板 |
 | `data.validate` | data | both | `{ valid, errors }` | 使用 Zod schema 校验上下文 |
@@ -1480,7 +1484,8 @@ Demo 模式下，审批在运行面板中以弹窗模拟。
 ### 10.7 安全
 
 - 动作配置中禁止出现明文密钥；只允许 `secretRef`。
-- `http.request`：域名 allowlist、禁止私网/元数据地址、禁止跳转到非 allowlist 域名、响应最大 1MB。
+- `http.request`（Cloud）：仅允许 `http/https`；默认阻断 localhost、私网、链路本地与云元数据地址；可用 `HTTP_ALLOWED_HOSTS` 配置白名单（支持 `*.example.com`）；不跟随重定向（`redirect: 'manual'`）；20s 超时；响应最大 1 MiB；支持自定义 headers（值支持模板）与 body。
+- Demo 模式的 `http.request` 仍是 mock（`demoStatus` / `demoBody`），不发起真实请求，避免浏览器 CORS 与 SSRF。
 - R2 桶保持私有；访问通过 Worker 鉴权代理或短期签名 URL。
 - AI 提示词与输出按用户隔离；日志中不记录完整提示词与密钥。
 - 所有动作在 Cloud 中按 run 隔离，用户只能读取自己的 run。

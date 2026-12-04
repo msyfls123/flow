@@ -6,12 +6,15 @@ interface RunHighlightState {
   activeIds: Set<string>;
   visitedIds: Set<string>;
   errorNodeId?: string;
+  /** True while the RunPanel is open and the canvas is read-only. */
+  locked: boolean;
 }
 
 const EMPTY_IDS = new Set<string>();
 const RunHighlightContext = createContext<RunHighlightState>({
   activeIds: EMPTY_IDS,
   visitedIds: EMPTY_IDS,
+  locked: false,
 });
 
 export function collectActiveNodeIds(value: unknown): Set<string> {
@@ -44,20 +47,27 @@ export function RunHighlightProvider({
   activeIds,
   visitedIds,
   errorNodeId,
+  locked = false,
   children,
 }: {
   activeIds: Set<string>;
   visitedIds: Set<string>;
   errorNodeId?: string;
+  locked?: boolean;
   children: ReactNode;
 }) {
   return (
     <RunHighlightContext.Provider
-      value={{ activeIds, visitedIds, errorNodeId }}
+      value={{ activeIds, visitedIds, errorNodeId, locked }}
     >
       {children}
     </RunHighlightContext.Provider>
   );
+}
+
+/** True when the run panel is open and the canvas must not be editable. */
+export function useEditorLocked(): boolean {
+  return useContext(RunHighlightContext).locked;
 }
 
 export function useRunNodeVisual(id: string): RunNodeVisual {

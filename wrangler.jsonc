@@ -67,6 +67,9 @@
     // Sender must belong to a domain onboarded to Email Sending.
     "EMAIL_FROM": "flow@ebichu.cc",
     // Comma-separated allowlist; unlisted task recipients are redirected here.
-    "EMAIL_ALLOWED_RECIPIENTS": "msyfls123+flow@gmail.com"
+    "EMAIL_ALLOWED_RECIPIENTS": "msyfls123+flow@gmail.com",
+    // Optional HTTP host allowlist (comma separated, supports *.example.com).
+    // Empty means any public host, private/local addresses are always blocked.
+    "HTTP_ALLOWED_HOSTS": ""
   }
 }

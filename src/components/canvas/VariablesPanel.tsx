@@ -31,21 +31,6 @@ function valueType(value: unknown): string {
   return typeof value;
 }
 
-function statusLabel(status: string | undefined): string {
-  switch (status) {
-    case 'active':
-      return '运行中';
-    case 'done':
-      return '已完成';
-    case 'error':
-      return '失败';
-    case 'stopped':
-      return '已停止';
-    default:
-      return '未运行';
-  }
-}
-
 function Section({
   title,
   hint,
@@ -320,7 +305,6 @@ export function VariablesPanel({
   const [adding, setAdding] = useState(false);
 
   const runtimeVars = lastRun?.vars ?? {};
-  const runtimeEntries = Object.entries(runtimeVars);
   const outputNodes = doc.nodes.filter(
     (node) => node.type !== 'start' && node.type !== 'end',
   );
@@ -348,43 +332,6 @@ export function VariablesPanel({
 
   return (
     <div className={cn('space-y-4', className)}>
-      <Section
-        title="运行时 vars"
-        hint={
-          lastRun
-            ? `${statusLabel(
-                lastRun.status === 'done' && lastRun.outcome === 'failure'
-                  ? 'error'
-                  : lastRun.status,
-              )} · ${new Date(lastRun.at).toLocaleTimeString('zh-CN', {
-                hour: '2-digit',
-                minute: '2-digit',
-                second: '2-digit',
-              })}`
-            : undefined
-        }
-      >
-        {runtimeEntries.length === 0 ? (
-          <p className="text-[10px] text-muted-foreground">
-            {lastRun
-              ? '本次运行没有写入任何变量。'
-              : '运行流程后，这里显示 context.vars 的实际值。'}
-          </p>
-        ) : (
-          <div className="space-y-0.5">
-            {runtimeEntries.map(([key, value]) => (
-              <ReferenceRow
-                key={key}
-                reference={varsReference(key)}
-                meta={valueType(value)}
-                value={formatValue(value)}
-                onInsert={onInsert}
-              />
-            ))}
-          </div>
-        )}
-      </Section>
-
       <Section
         title="声明变量"
         hint={`${doc.variables.length} 个`}

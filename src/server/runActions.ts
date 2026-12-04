@@ -18,6 +18,7 @@ interface CloudEnv {
   };
   EMAIL_FROM?: string;
   EMAIL_ALLOWED_RECIPIENTS?: string;
+  HTTP_ALLOWED_HOSTS?: string;
 }
 
 export interface EmailRouting {
@@ -85,6 +86,92 @@ export function describeEmailError(error: unknown, from: string): string {
   ]
     .filter(Boolean)
     .join(' · ');
+}
+
+export const HTTP_TIMEOUT_MS = 20_000;
+export const HTTP_MAX_BYTES = 1024 * 1024;
+
+/** Blocks localhost, private ranges and cloud metadata endpoints. */
+export function isPrivateHost(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (!host) return true;
+  if (
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal')
+  ) {
+    return true;
+  }
+  if (host.includes(':')) {
+    return (
+      host === '::1' ||
+      host === '0:0:0:0:0:0:0:1' ||
+      host.startsWith('fc') ||
+      host.startsWith('fd') ||
+      host.startsWith('fe80')
+    );
+  }
+  const parts = host.split('.');
+  if (parts.length === 4 && parts.every((part) => /^\d{1,3}$/.test(part))) {
+    const [a, b] = parts.map(Number);
+    return (
+      a === 0 ||
+      a === 10 ||
+      a === 127 ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168)
+    );
+  }
+  return false;
+}
+
+/** Supports exact hosts and `*.example.com` wildcards. */
+export function matchesAllowedHost(hostname: string, rule: string): boolean {
+  const host = hostname.toLowerCase();
+  const pattern = rule.trim().toLowerCase();
+  if (!pattern) return false;
+  if (pattern.startsWith('*.')) {
+    const suffix = pattern.slice(1);
+    return host.endsWith(suffix) || host === pattern.slice(2);
+  }
+  return host === pattern;
+}
+
+function allowedHosts(env: Env): string[] {
+  const raw = (env as unknown as CloudEnv).HTTP_ALLOWED_HOSTS ?? '';
+  return raw
+    .split(/[,;\s]+/)
+    .map((item) => item.trim().toLowerCase())
+    .filter(Boolean);
+}
+
+async function readLimitedText(
+  response: Response,
+  maxBytes: number,
+): Promise<string> {
+  const reader = response.body?.getReader();
+  if (!reader) return '';
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > maxBytes) {
+      await reader.cancel();
+      throw new Error(`HTTP 响应超过 ${Math.round(maxBytes / 1024)} KB 限制`);
+    }
+    chunks.push(value);
+  }
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(merged);
 }
 
 function cloneRegistry(): ActionRegistry {
@@ -231,6 +318,142 @@ export function createCloudActionRegistry(
           };
         } catch (error) {
           throw new Error(describeEmailError(error, routing.from));
+        }
+      },
+    });
+  }
+
+  const httpRequest = registry.get('http.request');
+  if (httpRequest) {
+    registry.set('http.request', {
+      ...httpRequest,
+      async execute(context: ActionContext<Record<string, unknown>>) {
+        const config = context.config;
+        const rawUrl = renderTemplate(
+          String(config.url ?? ''),
+          context.vars,
+        ).trim();
+        if (!rawUrl) throw new Error('HTTP URL 为空');
+        let url: URL;
+        try {
+          url = new URL(rawUrl);
+        } catch {
+          throw new Error(`HTTP URL 不合法：${rawUrl}`);
+        }
+        if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+          throw new Error(`不支持的协议：${url.protocol}`);
+        }
+        if (url.username || url.password) {
+          throw new Error('URL 不能包含用户名或密码');
+        }
+        const host = url.hostname.toLowerCase();
+        if (isPrivateHost(host)) {
+          throw new Error(`禁止访问私有或本机地址：${host}`);
+        }
+        const allowlist = allowedHosts(env);
+        if (
+          allowlist.length > 0 &&
+          !allowlist.some((rule) => matchesAllowedHost(host, rule))
+        ) {
+          throw new Error(
+            `域名 ${host} 不在 HTTP_ALLOWED_HOSTS 白名单中`,
+          );
+        }
+
+        const method = String(config.method ?? 'GET').toUpperCase();
+        const headers = new Headers();
+        if (
+          config.headers &&
+          typeof config.headers === 'object' &&
+          !Array.isArray(config.headers)
+        ) {
+          for (const [name, value] of Object.entries(
+            config.headers as Record<string, unknown>,
+          )) {
+            const headerName = name.trim();
+            if (!headerName) continue;
+            try {
+              headers.set(
+                headerName,
+                renderTemplate(String(value ?? ''), context.vars),
+              );
+            } catch {
+              throw new Error(`Header 名称不合法：${headerName}`);
+            }
+          }
+        }
+
+        let body: string | undefined;
+        if (
+          method !== 'GET' &&
+          method !== 'HEAD' &&
+          config.body != null &&
+          String(config.body) !== ''
+        ) {
+          body = renderTemplate(String(config.body), context.vars);
+          if (!headers.has('content-type')) {
+            try {
+              JSON.parse(body);
+              headers.set('content-type', 'application/json');
+            } catch {
+              headers.set('content-type', 'text/plain; charset=utf-8');
+            }
+          }
+        }
+
+        const controller = new AbortController();
+        const abortFromRun = () => controller.abort();
+        if (context.signal.aborted) controller.abort();
+        else context.signal.addEventListener('abort', abortFromRun, { once: true });
+        let timedOut = false;
+        const timer = setTimeout(() => {
+          timedOut = true;
+          controller.abort();
+        }, HTTP_TIMEOUT_MS);
+
+        try {
+          const response = await fetch(url.toString(), {
+            method,
+            headers,
+            body,
+            // Do not follow redirects: a 3xx could point at a private host.
+            redirect: 'manual',
+            signal: controller.signal,
+          });
+          const text = await readLimitedText(response, HTTP_MAX_BYTES);
+          let parsed: unknown = text;
+          if (!text) {
+            parsed = null;
+          } else {
+            try {
+              parsed = JSON.parse(text);
+            } catch {
+              // Keep plain text.
+            }
+          }
+          const responseHeaders: Record<string, string> = {};
+          response.headers.forEach((value, key) => {
+            responseHeaders[key] = value;
+          });
+          return {
+            value: {
+              ok: response.ok,
+              status: response.status,
+              statusText: response.statusText,
+              headers: responseHeaders,
+              body: parsed,
+              location: response.headers.get('location') ?? undefined,
+            },
+          };
+        } catch (error) {
+          if (context.signal.aborted) throw new Error('HTTP 请求已取消');
+          if (timedOut) {
+            throw new Error(`HTTP 请求超时（${HTTP_TIMEOUT_MS / 1000}s）`);
+          }
+          throw error instanceof Error ? error : new Error('HTTP 请求失败');
+        } finally {
+          clearTimeout(timer);
+          context.signal.removeEventListener('abort', abortFromRun);
         }
       },
     });

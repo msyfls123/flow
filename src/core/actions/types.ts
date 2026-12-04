@@ -16,7 +16,9 @@ export type ActionFieldType =
   | 'number'
   | 'boolean'
   | 'select'
-  | 'tags';
+  | 'tags'
+  /** Editable name/value pairs, stored as `Record<string, string>`. */
+  | 'keyvalue';
 
 export interface ActionField {
   key: string;

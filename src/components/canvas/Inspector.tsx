@@ -1,4 +1,5 @@
 import { Trash2, Ungroup } from 'lucide-react';
+import { cn } from '@/lib/utils';
 import {
   getHandles,
   NODE_TYPE_LABELS,
@@ -328,7 +329,7 @@ function EdgeInspector({ edge }: { edge: FlowEdge }) {
   );
 }
 
-export function Inspector() {
+export function Inspector({ locked = false }: { locked?: boolean }) {
   const actorRef = useEditorActorRef();
   const doc = useEditorSelector((snapshot) => snapshot.context.doc);
   const selectedNodes = doc.nodes.filter((node) => node.selected);
@@ -342,47 +343,57 @@ export function Inspector() {
           Inspector
         </div>
         <div className="mt-0.5 text-[11px] text-muted-foreground">
-          {total === 0
-            ? '选择节点或连线以编辑属性'
-            : `已选择 ${total} 个元素`}
+          {locked
+            ? '运行面板打开中，属性编辑已锁定'
+            : total === 0
+              ? '选择节点或连线以编辑属性'
+              : `已选择 ${total} 个元素`}
         </div>
       </div>
 
-      <div className="flex-1 p-4">
-        {selectedNodes.length === 1 && selectedEdges.length === 0 ? (
-          <NodeInspector node={selectedNodes[0]} />
-        ) : selectedEdges.length === 1 &&
-          selectedNodes.length === 0 ? (
-          <EdgeInspector edge={selectedEdges[0]} />
-        ) : total > 0 ? (
-          <div className="space-y-3">
-            <div className="text-sm">
-              已选择 {selectedNodes.length} 个节点、{selectedEdges.length}{' '}
-              条连线
-            </div>
-            <button
-              type="button"
-              aria-label="删除选中"
-              title="删除选中"
-              className="rounded border border-destructive/40 p-1.5 text-destructive hover:bg-destructive/10"
-              onClick={() => actorRef.send({ type: 'REMOVE_SELECTED' })}
-            >
-              <Trash2 className="size-3.5" />
-            </button>
-          </div>
-        ) : (
-          <div className="space-y-4">
-            <FlowMetaPanel />
-            <VariablesPanel editable />
-            <div className="space-y-2 border-t pt-3 text-xs text-muted-foreground">
-              <p>从节点输出端口拖到空白处，可以创建并自动连接下一个节点。</p>
-              <p>拖到已有节点时，会按端口类型和结构规则进行校验。</p>
-              <p>选中连线可在 Inspector 填写 JSONata 条件；逻辑节点的条件在节点属性中。</p>
-              <p>`Ctrl/Cmd + Z` 撤销，`Ctrl/Cmd + Shift + Z` 重做。</p>
-            </div>
-          </div>
+      <fieldset
+        disabled={locked}
+        className={cn(
+          'm-0 min-w-0 flex-1 border-0 p-0',
+          locked && 'pointer-events-none opacity-60',
         )}
-      </div>
+      >
+        <div className="p-4">
+          {selectedNodes.length === 1 && selectedEdges.length === 0 ? (
+            <NodeInspector node={selectedNodes[0]} />
+          ) : selectedEdges.length === 1 &&
+            selectedNodes.length === 0 ? (
+            <EdgeInspector edge={selectedEdges[0]} />
+          ) : total > 0 ? (
+            <div className="space-y-3">
+              <div className="text-sm">
+                已选择 {selectedNodes.length} 个节点、{selectedEdges.length}{' '}
+                条连线
+              </div>
+              <button
+                type="button"
+                aria-label="删除选中"
+                title="删除选中"
+                className="rounded border border-destructive/40 p-1.5 text-destructive hover:bg-destructive/10"
+                onClick={() => actorRef.send({ type: 'REMOVE_SELECTED' })}
+              >
+                <Trash2 className="size-3.5" />
+              </button>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              <FlowMetaPanel />
+              <VariablesPanel editable />
+              <div className="space-y-2 border-t pt-3 text-xs text-muted-foreground">
+                <p>从节点输出端口拖到空白处，可以创建并自动连接下一个节点。</p>
+                <p>拖到已有节点时，会按端口类型和结构规则进行校验。</p>
+                <p>选中连线可在 Inspector 填写 JSONata 条件；逻辑节点的条件在节点属性中。</p>
+                <p>`Ctrl/Cmd + Z` 撤销，`Ctrl/Cmd + Shift + Z` 重做。</p>
+              </div>
+            </div>
+          )}
+        </div>
+      </fieldset>
     </aside>
   );
 }

@@ -136,9 +136,16 @@ export function Flow({
   const [runRequest, setRunRequest] = useState(0);
 
   const startRun = useCallback(() => {
+    setPendingConnection(null);
     setRunOpen(true);
     setRunRequest((value) => value + 1);
   }, []);
+
+  const closeRun = useCallback(() => {
+    setRunOpen(false);
+    setPendingConnection(null);
+    actorRef.send({ type: 'RUN_CLEAR' });
+  }, [actorRef]);
 
   const exportDefinition = useCallback(() => {
     const result = compileFlow(doc);
@@ -246,21 +253,25 @@ export function Flow({
       }
 
       const key = event.key.toLowerCase();
+      if (key === 's') {
+        event.preventDefault();
+        actorRef.send({ type: 'FLUSH_SAVE' });
+        return;
+      }
+      // Undo/redo are document edits; the run panel holds the edit lock.
+      if (runOpen) return;
       if (key === 'z') {
         event.preventDefault();
         actorRef.send({ type: event.shiftKey ? 'REDO' : 'UNDO' });
       } else if (key === 'y') {
         event.preventDefault();
         actorRef.send({ type: 'REDO' });
-      } else if (key === 's') {
-        event.preventDefault();
-        actorRef.send({ type: 'FLUSH_SAVE' });
       }
     };
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [actorRef, startRun]);
+  }, [actorRef, runOpen, startRun]);
 
   if (!hydrated) {
     return (
@@ -309,12 +320,16 @@ export function Flow({
           activeIds={activeNodeIds}
           visitedIds={visitedNodeIds}
           errorNodeId={lastRun?.errorNodeId}
+          locked={runOpen}
         >
         <ReactFlow
           nodes={visible.nodes}
           edges={visible.edges}
           nodeTypes={nodeTypes}
           edgeTypes={edgeTypes}
+          nodesDraggable={!runOpen}
+          nodesConnectable={!runOpen}
+          edgesReconnectable={!runOpen}
           isValidConnection={(connection) =>
             validateConnection(doc, connection).ok
           }
@@ -402,7 +417,7 @@ export function Flow({
           snapGrid={[16, 16]}
           minZoom={0.2}
           maxZoom={2}
-          deleteKeyCode={['Backspace', 'Delete']}
+          deleteKeyCode={runOpen ? null : ['Backspace', 'Delete']}
           className="bg-muted/20"
         >
           <Background gap={16} />
@@ -422,7 +437,7 @@ export function Flow({
         <RunPanel
           open={runOpen}
           runRequest={runRequest}
-          onClose={() => setRunOpen(false)}
+          onClose={closeRun}
         />
 
         {pendingConnection && (
@@ -471,7 +486,7 @@ export function Flow({
         )}
       </div>
 
-      <Inspector />
+      <Inspector locked={runOpen} />
     </div>
   );
 }

@@ -4,6 +4,7 @@ import {
   Download,
   FilePlus2,
   LayoutTemplate,
+  Lock,
   Play,
   Plus,
   Redo2,
@@ -94,6 +95,7 @@ export function EditorToolbar({
   const { screenToFlowPosition } = useReactFlow();
 
   const addNode = (type: FlowNodeType) => {
+    if (runOpen) return;
     const center = screenToFlowPosition({
       x: window.innerWidth / 2,
       y: window.innerHeight / 2,
@@ -128,7 +130,8 @@ export function EditorToolbar({
 
       <input
         aria-label="流程名称"
-        className="nodrag nopan h-8 w-48 rounded border border-transparent bg-transparent px-2 text-sm font-medium outline-none hover:border-border focus:border-ring"
+        disabled={runOpen}
+        className="nodrag nopan h-8 w-48 rounded border border-transparent bg-transparent px-2 text-sm font-medium outline-none hover:border-border focus:border-ring disabled:cursor-not-allowed disabled:opacity-60"
         value={title}
         onChange={(event) =>
           actorRef.send({ type: 'TITLE_SET', title: event.target.value })
@@ -153,12 +156,22 @@ export function EditorToolbar({
             : '流程'}
       </span>
 
+      {runOpen && (
+        <span
+          className="flex items-center gap-1 rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:text-amber-300"
+          title="运行面板打开时，画布与 Inspector 不可编辑"
+        >
+          <Lock className="size-3" />
+          运行中已锁定
+        </span>
+      )}
+
       <span className="h-5 w-px bg-border" />
 
       <button
         type="button"
         className={iconButtonClass}
-        disabled={!canUndo}
+        disabled={runOpen || !canUndo}
         aria-label="撤销"
         title="撤销 (Ctrl/Cmd+Z)"
         onClick={() => actorRef.send({ type: 'UNDO' })}
@@ -168,7 +181,7 @@ export function EditorToolbar({
       <button
         type="button"
         className={iconButtonClass}
-        disabled={!canRedo}
+        disabled={runOpen || !canRedo}
         aria-label="重做"
         title="重做 (Ctrl/Cmd+Shift+Z)"
         onClick={() => actorRef.send({ type: 'REDO' })}
@@ -185,7 +198,10 @@ export function EditorToolbar({
       <span className="h-5 w-px bg-border" />
 
       <DropdownMenu>
-        <DropdownMenuTrigger className="flex items-center gap-1 rounded border border-border bg-background px-2 py-1 text-[11px] font-medium outline-none hover:bg-muted aria-expanded:bg-muted">
+        <DropdownMenuTrigger
+          disabled={runOpen}
+          className="flex items-center gap-1 rounded border border-border bg-background px-2 py-1 text-[11px] font-medium outline-none hover:bg-muted aria-expanded:bg-muted disabled:cursor-not-allowed disabled:opacity-40"
+        >
           <Plus className="size-3.5" />
           新建节点
         </DropdownMenuTrigger>
@@ -243,6 +259,7 @@ export function EditorToolbar({
       <button
         type="button"
         className={iconButtonClass}
+        disabled={runOpen}
         aria-label="自动布局"
         title="使用 d3.hierarchy 自动布局"
         onClick={() => actorRef.send({ type: 'FLOW_LAYOUT' })}
@@ -253,7 +270,7 @@ export function EditorToolbar({
       <button
         type="button"
         className={iconButtonClass}
-        disabled={selectedCount === 0}
+        disabled={runOpen || selectedCount === 0}
         aria-label="删除选中"
         title="删除选中"
         onClick={() => actorRef.send({ type: 'REMOVE_SELECTED' })}
@@ -276,6 +293,7 @@ export function EditorToolbar({
           <button
             type="button"
             className={iconButtonClass}
+            disabled={runOpen}
             aria-label="新建空白流程"
             title="新建空白流程（只有 start）"
             onClick={() => {
@@ -290,6 +308,7 @@ export function EditorToolbar({
           <button
             type="button"
             className={iconButtonClass}
+            disabled={runOpen}
             aria-label="加载演示流程"
             title="加载演示流程"
             onClick={() => {

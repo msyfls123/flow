@@ -49,6 +49,12 @@ function formatValue(value: unknown): string {
   }
 }
 
+function valueType(value: unknown): string {
+  if (value === null) return 'null';
+  if (Array.isArray(value)) return 'array';
+  return typeof value;
+}
+
 function stateLabel(doc: FlowDocument, id: string): string {
   const node = doc.nodes.find((item) => item.id === id);
   const label = node?.data.label?.trim();
@@ -192,6 +198,8 @@ export function RunPanel({
   const logViewportRef = useRef<HTMLDivElement | null>(null);
   const logId = useRef(0);
   const handledRequest = useRef(0);
+  const openRef = useRef(open);
+  openRef.current = open;
 
   const appendLog = useCallback(
     (kind: RunLog['kind'], text: string) => {
@@ -209,6 +217,9 @@ export function RunPanel({
 
   const applyCloudState = useCallback(
     (state: RunStateView) => {
+      // Ignore responses that arrive after the panel was closed so the
+      // cleared run highlight cannot be re-applied in the background.
+      if (!openRef.current) return;
       setCloudState(state);
       setSession({ startedAt: state.startedAt });
       setSnapshot({
@@ -395,6 +406,7 @@ export function RunPanel({
     actorRef.current = actor;
 
     subscriptionRef.current = actor.subscribe((next) => {
+      if (!openRef.current) return;
       setSnapshot(next);
       const context = next.context as {
         vars?: Record<string, unknown>;
@@ -494,6 +506,29 @@ export function RunPanel({
     [],
   );
 
+  // Closing the panel exits run mode. Local runs live in this component, so
+  // stop them and reset the view; cloud runs keep running server-side and
+  // resume polling when the panel is reopened.
+  const wasOpen = useRef(open);
+  useEffect(() => {
+    if (open) {
+      wasOpen.current = true;
+      return;
+    }
+    if (!wasOpen.current) return;
+    wasOpen.current = false;
+    if (cloud) return;
+    subscriptionRef.current?.unsubscribe();
+    subscriptionRef.current = null;
+    if (actorRef.current) {
+      actorRef.current.stop();
+      actorRef.current = null;
+    }
+    setSession(null);
+    setSnapshot(null);
+    setStopped(false);
+  }, [cloud, open]);
+
   if (!open) return null;
 
   const status = stopped
@@ -506,6 +541,9 @@ export function RunPanel({
     ? [...new Set((cloudState?.waitingEvents ?? []).map((item) => item.name))]
     : waitEventNames(doc);
   const canRun = cloud ? Boolean(cloudRunId) : Boolean(session);
+  const runtimeEntries = Object.entries(
+    (snapshot?.context?.vars as Record<string, unknown> | undefined) ?? {},
+  );
 
   const sendEvent = async () => {
     const name = eventName.trim();
@@ -689,6 +727,45 @@ export function RunPanel({
         </div>
 
         <div className="flex min-h-0 flex-col gap-2 overflow-y-auto p-3">
+          <div>
+            <div className="mb-1 flex items-center justify-between text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
+              <span>运行时变量</span>
+              <span>{runtimeEntries.length}</span>
+            </div>
+            {runtimeEntries.length === 0 ? (
+              <p className="text-[10px] text-muted-foreground">
+                运行后这里显示实际写入的 vars。
+              </p>
+            ) : (
+              <div className="max-h-40 space-y-0.5 overflow-y-auto rounded border border-border bg-background/60 p-1">
+                {runtimeEntries.map(([key, value]) => (
+                  <div
+                    key={key}
+                    className="min-w-0 rounded px-1 py-0.5 text-[10px] hover:bg-muted/60"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span
+                        className="min-w-0 truncate font-mono text-foreground"
+                        title={key}
+                      >
+                        {key}
+                      </span>
+                      <span className="shrink-0 text-[9px] text-muted-foreground">
+                        {valueType(value)}
+                      </span>
+                    </div>
+                    <div
+                      className="truncate font-mono text-foreground/80"
+                      title={formatValue(value)}
+                    >
+                      {formatValue(value)}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
           {doc.variables.length > 0 && (
             <details className="rounded border border-border bg-background/60">
               <summary className="cursor-pointer px-2 py-1 text-[10px] font-medium text-muted-foreground">

@@ -3,7 +3,7 @@ import { Handle, Position } from '@xyflow/react';
 import { Plus, Trash2 } from 'lucide-react';
 import { getHandles } from '@/core/model';
 import { useEditorActorRef, useEditorSelector } from '@/stores';
-import { useRunNodeVisual } from '@/components/canvas/RunHighlight';
+import { useRunNodeVisual, useEditorLocked } from '@/components/canvas/RunHighlight';
 import { cn } from '@/lib/utils';
 
 type NodeTone = 'emerald' | 'rose' | 'blue' | 'violet' | 'amber' | 'slate';
@@ -19,6 +19,8 @@ const toneClasses: Record<NodeTone, string> = {
 
 export function NodeDeleteButton({ id }: { id: string }) {
   const actorRef = useEditorActorRef();
+  const locked = useEditorLocked();
+  if (locked) return null;
 
   return (
     <button
@@ -44,6 +46,7 @@ export function NodeAddButton({
   sourceHandle: string;
 }) {
   const actorRef = useEditorActorRef();
+  const locked = useEditorLocked();
   const canAdd = useEditorSelector((snapshot) => {
     const node = snapshot.context.doc.nodes.find((item) => item.id === id);
     if (!node) return false;
@@ -55,6 +58,8 @@ export function NodeAddButton({
     ).length;
     return count < handle.maxEdges;
   });
+
+  if (locked) return null;
 
   return (
     <button

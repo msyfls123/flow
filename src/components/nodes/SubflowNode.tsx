@@ -7,12 +7,13 @@ import {
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import type { FlowNode } from '@/core/model';
 import { useEditorActorRef, useEditorSelector } from '@/stores';
-import { useRunNodeVisual } from '@/components/canvas/RunHighlight';
+import { useRunNodeVisual, useEditorLocked } from '@/components/canvas/RunHighlight';
 import { cn } from '@/lib/utils';
 import { NodeAddButton, NodeDeleteButton } from './NodeShell';
 
 export function SubflowNode({ id, data, selected }: NodeProps<FlowNode>) {
   const actorRef = useEditorActorRef();
+  const locked = useEditorLocked();
   const childCount = useEditorSelector(
     (snapshot) =>
       snapshot.context.doc.nodes.filter((node) => node.parentId === id)
@@ -60,7 +61,7 @@ export function SubflowNode({ id, data, selected }: NodeProps<FlowNode>) {
         <NodeResizer
           minWidth={240}
           minHeight={160}
-          isVisible={selected}
+          isVisible={selected && !locked}
           lineClassName="border-violet-500/60"
           handleClassName="bg-violet-500"
         />
@@ -81,31 +82,33 @@ export function SubflowNode({ id, data, selected }: NodeProps<FlowNode>) {
           <div className="truncate text-sm font-medium">{data.label}</div>
         </div>
         <div className="flex items-center gap-0.5">
-          <button
-            type="button"
-            aria-label={collapsed ? '展开子流程' : '折叠子流程'}
-            title={collapsed ? '展开子流程' : '折叠子流程'}
-            className="nodrag nopan rounded p-1 text-muted-foreground hover:bg-violet-500/15 hover:text-violet-700 dark:hover:text-violet-300"
-            onClick={(event) => {
-              event.stopPropagation();
-              actorRef.send({
-                type: 'NODE_UPDATE',
-                id,
-                data: {
-                  ui: {
-                    ...data.ui,
-                    collapsed: !collapsed,
+          {!locked && (
+            <button
+              type="button"
+              aria-label={collapsed ? '展开子流程' : '折叠子流程'}
+              title={collapsed ? '展开子流程' : '折叠子流程'}
+              className="nodrag nopan rounded p-1 text-muted-foreground hover:bg-violet-500/15 hover:text-violet-700 dark:hover:text-violet-300"
+              onClick={(event) => {
+                event.stopPropagation();
+                actorRef.send({
+                  type: 'NODE_UPDATE',
+                  id,
+                  data: {
+                    ui: {
+                      ...data.ui,
+                      collapsed: !collapsed,
+                    },
                   },
-                },
-              });
-            }}
-          >
-            {collapsed ? (
-              <ChevronRight className="size-3.5" />
-            ) : (
-              <ChevronDown className="size-3.5" />
-            )}
-          </button>
+                });
+              }}
+            >
+              {collapsed ? (
+                <ChevronRight className="size-3.5" />
+              ) : (
+                <ChevronDown className="size-3.5" />
+              )}
+            </button>
+          )}
           <NodeAddButton id={id} sourceHandle="out" />
           <NodeDeleteButton id={id} />
         </div>
