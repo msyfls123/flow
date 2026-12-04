@@ -188,6 +188,7 @@ export function RunPanel({
   const [eventPayload, setEventPayload] = useState('{}');
   const [error, setError] = useState<string | null>(null);
   const [stopped, setStopped] = useState(false);
+  const [hidden, setHidden] = useState(false);
   const [runVars, setRunVars] = useState<Record<string, unknown>>(() =>
     initialRunVars(doc),
   );
@@ -435,10 +436,26 @@ export function RunPanel({
   }, [appendLog, cloud, doc, editorRef, runVars, startCloud]);
 
   useEffect(() => {
-    if (!open || !cloudRunId) return;
+    const update = () => setHidden(document.hidden);
+    update();
+    document.addEventListener('visibilitychange', update);
+    return () => document.removeEventListener('visibilitychange', update);
+  }, []);
+
+  const cloudWaiting = cloudState?.status === 'waiting';
+
+  useEffect(() => {
+    // No polling while the panel is closed, the run is terminal, or the tab is
+    // in the background. `waiting` runs poll slowly because approvals usually
+    // take minutes; active runs poll quickly.
+    if (!open || !cloudRunId || hidden) return;
     let cancelled = false;
+    let inFlight = false;
+    const interval = cloudWaiting ? 5000 : 1000;
 
     const load = async () => {
+      if (inFlight) return;
+      inFlight = true;
       try {
         const response = await fetch(`/api/runs/${cloudRunId}`);
         if (!response.ok) {
@@ -463,18 +480,20 @@ export function RunPanel({
             pollError instanceof Error ? pollError.message : '读取运行失败',
           );
         }
+      } finally {
+        inFlight = false;
       }
     };
 
     void load();
     const timer = window.setInterval(() => {
       void load();
-    }, 1000);
+    }, interval);
     return () => {
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [applyCloudState, cloudRunId, open]);
+  }, [applyCloudState, cloudRunId, cloudWaiting, hidden, open]);
 
 
   useEffect(() => {

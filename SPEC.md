@@ -2077,6 +2077,62 @@ sequenceDiagram
 - Workers Observability 已开启；可选接入 OpenTelemetry。
 - 错误上报不包含用户内容与密钥。
 
+### 12.7 状态推送与成本备忘（WebSocket）
+
+> 状态：**自适应轮询已实现；WebSocket 推送待实现**。本节作为后续优化的备忘。
+
+#### 当前实现：自适应轮询
+
+- `RunPanel` 在云端运行期间轮询 `GET /api/runs/:id`：
+  - `running`：1s
+  - `waiting`（等待审批/事件）：5s
+  - 页面不可见（`document.hidden`）：暂停，重新可见时立即拉取一次
+  - 终端状态或面板关闭：停止
+  - 同一时刻只允许一个 in-flight 请求
+- 成本口径：每次轮询 = **1 次 Worker 请求 + 1 次 DO RPC 请求**（每个 RPC 方法调用计一次 DO 请求）。
+- 一次等待 10 分钟的审批：1s 轮询约 1200 次请求，5s 轮询约 240 次。
+
+#### WebSocket 方案（替代轮询）
+
+1. `RunDO` 增加 `fetch(request)`：
+   - 校验 `Upgrade: websocket`，创建 `WebSocketPair`
+   - 使用 Hibernation API（`ctx.acceptWebSocket(server)`），避免连接期间持续计 duration
+   - 连接建立后推送一次完整 `RunStateView`
+   - 实现 `webSocketMessage` / `webSocketClose`（客户端可发 ping 或什么都不发）
+2. 状态变化时广播：在 `onSnapshot`、`appendEvent`、`cancel`、审批/事件处理后，`await getState()` 并推给 `ctx.getWebSockets()`。
+3. 新增 `GET /api/runs/:id/socket`：
+   - Astro 路由校验登录与 ownership
+   - 将 Upgrade 请求转发给 `env.RUN_DO.get(id).fetch(request)`
+4. 前端：
+   - 收到 `{ type: 'state', state }` 复用现有 `applyCloudState`
+   - 断线重连（指数退避）+ 保留当前自适应轮询作为 fallback
+   - 多标签页各自维护连接；事件提交仍走 `POST /api/runs/:id/events`
+5. 休眠语义：
+   - 等待中的 run 可以休眠；事件/审批/alarm 唤醒时 `ensureActor()` 从 snapshot 恢复
+   - 正在执行异步 invoke 时 DO 不会休眠
+   - `after` 定时器跨驱逐的恢复限制仍存在（见 12.3）
+
+#### Cloudflare 计费要点
+
+| 项 | 计费方式 |
+| --- | --- |
+| WebSocket 建立 | 1 次请求（Worker upgrade + DO 连接） |
+| 出站消息 | 不收费 |
+| 入站消息 | 按 20:1 折算为请求 |
+| `accept()` | 整个连接期间计 duration |
+| Hibernation API | 空闲时可休眠，不产生 duration |
+| RPC 方法 | 每次调用 1 次 DO 请求 |
+| alarm | 1 次 DO 请求 |
+
+> 因此 WebSocket + Hibernation 可以把一次 10 分钟等待从约 240~1200 次请求降到约 2 次；
+> 但如果使用普通 `accept()`，长连接的 duration 可能比轮询更贵。
+
+#### 风险
+
+- Astro Cloudflare adapter 对 `101 Upgrade` Response 的透传需要实测（主要不确定性）。
+- Hibernation 下内存 actor 会消失，依赖 snapshot 恢复；需补充恢复/广播的回归测试。
+- 断线、重连、多标签页、事件提交与推送的幂等需要处理。
+
 ## 13. UI / UX
 
 ### 13.1 页面布局
