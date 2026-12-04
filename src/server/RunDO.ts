@@ -13,7 +13,12 @@ import type {
   RunWaitingEvent,
   ServerRunStatus,
 } from '@/core/run/types';
-import { createCloudActionRegistry } from './runActions';
+import {
+  createCloudActionRegistry,
+  describeEmailError,
+  resolveEmailRouting,
+  resolveRecipient,
+} from './runActions';
 
 const APPROVAL_TTL_MS = 24 * 60 * 60 * 1000;
 
@@ -351,10 +356,13 @@ export class RunDO extends DurableObject<Env> {
     const context = snapshot.context ?? {};
     const status = this.deriveStatus(snapshot);
     const finishedAt = isTerminal(status) ? Date.now() : null;
+    const actionError =
+      typeof context.vars?.error === 'string' ? context.vars.error : null;
     const error =
       status === 'failed'
         ? ((snapshot.error as { message?: string } | undefined)?.message ??
-          '运行失败')
+          actionError ??
+          (context.meta?.errorNodeId ? '运行失败' : null))
         : null;
 
     this.ctx.storage.sql.exec(
@@ -374,6 +382,11 @@ export class RunDO extends DurableObject<Env> {
 
     if (status !== row.status) {
       this.appendEvent('status', statusText(status, context.meta ?? {}));
+      // Action/invoke failures never populate `snapshot.error`; the message is
+      // stored in `context.vars.error` by the error entry action.
+      if (status === 'failed' && error && error !== '运行失败') {
+        this.appendEvent('error', error);
+      }
     }
     if (status === 'waiting') {
       void this.ensureApprovals(snapshot.value);
@@ -487,20 +500,23 @@ export class RunDO extends DurableObject<Env> {
     event: WaitEvent,
     url: string,
   ): Promise<void> {
-    const email = (this.env as Env & {
-      EMAIL?: { send: (message: unknown) => Promise<unknown> };
-    }).EMAIL;
+    const email = this.env.EMAIL;
     if (!email) return;
-    const to = node.data.execution?.kind === 'wait'
+    const routing = resolveEmailRouting(this.env);
+    const assignee = node.data.execution?.kind === 'wait'
       ? node.data.execution.wait.kind === 'human'
         ? node.data.execution.wait.assignee
         : undefined
       : undefined;
-    if (!to) return;
+    const recipient = resolveRecipient(
+      assignee ?? '',
+      routing.allowedRecipients,
+    );
+    if (!recipient) return;
     try {
       await email.send({
-        to,
-        from: 'flow@ebichu.cc',
+        to: recipient.to,
+        from: routing.from,
         subject: `[flow] 需要审批：${node.data.label}`,
         text: `节点「${node.data.label}」等待「${event.label ?? event.name}」。点击链接处理：\n${url}`,
         html: `<p>节点「${node.data.label}」等待「${event.label ?? event.name}」。</p><p><a href="${url}">处理审批</a></p>`,
@@ -508,7 +524,7 @@ export class RunDO extends DurableObject<Env> {
     } catch (error) {
       this.appendEvent(
         'error',
-        `审批邮件发送失败：${error instanceof Error ? error.message : '未知错误'}`,
+        `审批邮件：${describeEmailError(error, routing.from)}`,
         node.id,
       );
     }

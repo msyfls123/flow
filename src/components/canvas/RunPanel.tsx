@@ -12,7 +12,7 @@ import { cn } from '@/lib/utils';
 interface RunLog {
   id: number;
   at: number;
-  kind: 'state' | 'event' | 'status';
+  kind: 'state' | 'event' | 'status' | 'error';
   text: string;
 }
 
@@ -231,7 +231,9 @@ export function RunPanel({
               ? 'state'
               : event.type === 'event'
                 ? 'event'
-                : 'status',
+                : event.type === 'error'
+                  ? 'error'
+                  : 'status',
           text: event.text,
         })),
       );
@@ -675,6 +677,7 @@ export function RunPanel({
                     className={cn(
                       entry.kind === 'event' && 'text-blue-600',
                       entry.kind === 'status' && 'text-amber-600',
+                      entry.kind === 'error' && 'text-destructive',
                     )}
                   >
                     {entry.text}
@@ -859,6 +862,12 @@ export function RunPanel({
           {error && (
             <p className="rounded border border-destructive/40 bg-destructive/10 px-2 py-1 text-[10px] text-destructive">
               {error}
+            </p>
+          )}
+
+          {cloud && cloudState?.error?.message && (
+            <p className="rounded border border-destructive/40 bg-destructive/10 px-2 py-1 text-[10px] text-destructive">
+              {cloudState.error.message}
             </p>
           )}
 

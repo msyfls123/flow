@@ -54,5 +54,19 @@
     "binding": "AUTH_DB",
     "database_name": "auth",
     "database_id": "c587dd5f-964d-49c4-8175-c6f2904a1e03"
-  }]
+  }],
+  "send_email": [
+    {
+      "name": "EMAIL",
+      // Restrict the binding to the verified destination address.
+      "destination_address": "msyfls123+flow@gmail.com",
+      "remote": true
+    }
+  ],
+  "vars": {
+    // Sender must belong to a domain onboarded to Email Sending.
+    "EMAIL_FROM": "flow@ebichu.cc",
+    // Comma-separated allowlist; unlisted task recipients are redirected here.
+    "EMAIL_ALLOWED_RECIPIENTS": "msyfls123+flow@gmail.com"
+  }
 }

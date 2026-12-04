@@ -174,12 +174,30 @@ flowchart TB
 
   "r2_buckets": [
     { "binding": "FLOW_ASSETS", "bucket_name": "flow-assets" }
-  ]
+  ],
+
+  // Optional. Requires a sender domain onboarded to Email Sending.
+  "send_email": [
+    {
+      "name": "EMAIL",
+      "destination_address": "msyfls123+flow@gmail.com",
+      "remote": true
+    }
+  ],
+  "vars": {
+    "EMAIL_FROM": "flow@ebichu.cc",
+    "EMAIL_ALLOWED_RECIPIENTS": "msyfls123+flow@gmail.com"
+  }
 }
 ```
 
-> M6 已加入 `RUN_DO`（SQLite DO）与 `AI`（Workers AI）绑定。邮件通过可选的
-> `EMAIL` 绑定发送；未配置时 `email.send` 返回 `simulated: true`，不阻塞运行。
+> M6 实际加入了 `RUN_DO`（SQLite DO）。`AI` 绑定未默认开启：没有 `env.AI` 时
+> `ai.complete` 回退到 Demo 实现。邮件通过可选的 `EMAIL` 绑定发送：
+> `EMAIL_FROM` 必须是 **已在 Email Sending 中启用发送的域名** 下的地址，否则会报
+> `E_SENDER_DOMAIN_NOT_CONFIGURED`（could not find domain config of sending domain）。
+> `EMAIL_ALLOWED_RECIPIENTS` 是收件人白名单，未列出的 `email.send` 收件人会被
+> 重定向到第一个白名单地址（并在结果里记录 `redirectedFrom`），审批邮件同样适用。
+> 未配置 `EMAIL` 绑定时 `email.send` 返回 `simulated: true`，不阻塞运行。
 > `FLOW_ASSETS` 直接复用 M5 的 R2 bucket。
 
 > **部署前提**：`astro.config.mjs` 必须设置 `output: 'server'`。默认的 `static` 输出会让 Cloudflare 适配器进入 assets-only 模式，生成 no-op worker；此时即使 `wrangler.jsonc` 配置了 Durable Object，也会因为入口文件不导出 DO 类而报错。server 模式下，`src/index.ts` 作为 `main` 时必须显式导出 DO 类。
@@ -191,9 +209,11 @@ flowchart TB
 | `AUTH_COOKIE_NAME` | 可选，覆盖共享会话 Cookie 名（本地开发） |
 | `LOGIN_URL` | 可选，登录 worker 地址，默认 `https://login.ebichu.cc` |
 | `APPROVAL_SECRET` | 可选；当前实现改为每个 run 随机生成密钥并存入 `run.secret`，无需配置 |
+| `EMAIL_FROM` | 发件地址，必须属于已启用 Email Sending 的域名 |
+| `EMAIL_ALLOWED_RECIPIENTS` | 逗号分隔的收件人白名单；未列出的收件人会被重定向到第一项 |
 | `AI_GATEWAY_URL` | 可选，外部模型网关地址（M7） |
 | `AI_GATEWAY_TOKEN` | 可选，模型网关 Token（M7） |
-| `RESEND_API_KEY` | 可选，若不用 Cloudflare Email Routing（M7） |
+| `RESEND_API_KEY` | 可选，若不用 Cloudflare Email Sending（M7） |
 
 ## 4. 核心数据模型
 
@@ -1391,6 +1411,12 @@ export type ActionRegistry = Map<string, ActionDefinition>;
 人工审批不是普通 action，而是 `wait.kind = 'human'`；这样它天然映射为 XState 的等待状态，而不是阻塞一个 Promise。
 
 > M4 已实现：内置动作注册表与 Demo 实现、任务节点执行模式编辑、事件/人工/延时等待、事件载荷写入 `vars`、重试退避；内置 DEMO 的人工复核分支可直接在 RunPanel 发送 `APPROVED` / `REJECTED`。
+>
+> M6 云端实现：`ai.complete` 优先使用 `env.AI`；`r2.*` 使用 `FLOW_ASSETS`；
+> `email.send` 与审批邮件统一从 `EMAIL_FROM` 发送，并把未列入
+> `EMAIL_ALLOWED_RECIPIENTS` 的收件人重定向到白名单第一个地址（结果中保留
+> `redirectedFrom`）。发送失败会把 Cloudflare 错误码与修复提示写入运行日志，
+> 并把节点标红（如 `E_SENDER_DOMAIN_NOT_CONFIGURED`）。
 
 > Cloudflare Email Routing 的 `send_email` 绑定只能发往已验证的目标地址。如果需要向任意收件人发送审批邮件，应改用 Resend 等邮件 provider，并通过 `RESEND_API_KEY` 注入。
 
