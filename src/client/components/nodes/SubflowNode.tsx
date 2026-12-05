@@ -115,11 +115,13 @@ export function SubflowNode({ id, data, selected }: NodeProps<FlowNode>) {
       </div>
 
       <div className="pointer-events-none px-3 py-2 text-[11px] text-muted-foreground">
-        {collapsed
-          ? `已折叠 · ${childCount} 个直接子节点`
-          : childCount === 0
-            ? '把节点拖进来，或使用起始/结束节点搭建子流程'
-            : `${childCount} 个直接子节点`}
+        {data.ui?.skip
+          ? `已跳过 · ${childCount} 个直接子节点`
+          : collapsed
+            ? `已折叠 · ${childCount} 个直接子节点`
+            : childCount === 0
+              ? '把节点拖进来，或使用起始/结束节点搭建子流程'
+              : `${childCount} 个直接子节点`}
       </div>
 
       <Handle

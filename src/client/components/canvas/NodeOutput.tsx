@@ -167,12 +167,18 @@ export function NodeOutputSection({ node }: { node: FlowNode }) {
   const lastRun = useEditorSelector((snapshot) => snapshot.context.lastRun);
   const { rows, note } = outputRows(node, lastRun?.vars ?? {});
   if (rows.length === 0) return null;
+  const skipped = Boolean(node.data.ui?.skip);
 
   return (
     <Accordion>
       <AccordionItem value="output">
         <AccordionTrigger>输出结构</AccordionTrigger>
         <AccordionContent>
+          {skipped && (
+            <p className="mb-1 text-[10px] text-amber-600">
+              该节点已跳过，运行时不写入这些变量。
+            </p>
+          )}
           <Table>
             <TableHeader>
               <TableRow>

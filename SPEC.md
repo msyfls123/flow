@@ -787,6 +787,7 @@ const points = tree<LayoutNode>()
 - 画布高亮所有经过的节点（含父容器与内部状态）：经过节点统一使用 emerald 双层边框（border + ring），当前叶子节点额外显示 glow 与闪烁点；运行完成后保留路径，重新运行、重置流程或点击停止时清除。
 - RunPanel 的停止操作会终止 actor、清空画布高亮，并显示「已停止」状态与「运行已停止」日志。
 - 运行出错时高亮出错节点：invoke 失败会把 `meta.errorNodeId` 写入 context，画布用红色边框/指示点标记；RunPanel 状态显示为失败。
+- 除 `start` / `end` / 逻辑节点外，Inspector 用 Tabs 承载「跳过执行 / 重试 / 执行条件」（`NodeOptionsTabs`）：跳过（`ui.skip`）对 task/subflow 生效，重试与执行条件仅 invoke 动作可用。跳过时节点作为占位直接通过，不执行动作、等待或子流程，并跳过其动作校验；目标依次取 `out` → `out:timeout` → 首条出边；画布显示「已跳过」。
 - 运行面板打开即进入只读模式：工具栏（标题、撤销/重做、新建、布局、删除、模板重置）、画布拖拽/连线/重连/删除键、节点内联按钮与子流程缩放、Inspector 表单全部锁定，并显示「运行中已锁定」提示；仍可选择节点查看属性。
 - 关闭 RunPanel 会解除锁定并发送 `RUN_CLEAR` 清除 active/visited/error 高亮；本地运行会同时停止 actor，云端运行保持运行（轮询暂停，重新打开面板后恢复）。
 - RunPanel 右侧展示「运行时变量」：实时 `context.vars` 的 key、类型与实际值（本地订阅 / 云端轮询同步），无需在 Inspector 中查看。值为 `FileRef`（含嵌套在对象/数组中的文件）时，图片显示缩略图，其他文件显示文件名、大小与下载链接。

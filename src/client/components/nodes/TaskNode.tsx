@@ -35,8 +35,10 @@ export function TaskNode({ id, data, selected }: NodeProps<FlowNode>) {
         ]
       : undefined;
 
-  const subtitle =
-    wait && wait.kind !== 'delay'
+  const skipped = Boolean(data.ui?.skip);
+  const subtitle = skipped
+    ? `已跳过 · ${executionLabel(data)}`
+    : wait && wait.kind !== 'delay'
       ? `等待 · ${wait.kind} · ${wait.events.length} 个事件`
       : executionLabel(data);
 

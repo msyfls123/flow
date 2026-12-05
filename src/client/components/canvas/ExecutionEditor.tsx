@@ -768,73 +768,6 @@ function InvokeEditor({
         }
       />
 
-      <div className="flex items-center justify-between">
-        <label className="flex items-center gap-2 text-[11px]">
-          <input
-            type="checkbox"
-            checked={Boolean(execution.retry)}
-            onChange={(event) =>
-              onChange({
-                ...execution,
-                retry: event.target.checked
-                  ? { maxAttempts: 3, backoffMs: 1000, factor: 2 }
-                  : undefined,
-              })
-            }
-          />
-          启用重试
-        </label>
-      </div>
-      {execution.retry && (
-        <div className="grid grid-cols-3 gap-1">
-          <input
-            type="number"
-            aria-label="最大尝试次数"
-            className={smallFieldClass}
-            value={execution.retry.maxAttempts}
-            onChange={(event) =>
-              onChange({
-                ...execution,
-                retry: {
-                  ...execution.retry!,
-                  maxAttempts: Math.max(1, Number(event.target.value) || 1),
-                },
-              })
-            }
-          />
-          <input
-            type="number"
-            aria-label="退避毫秒"
-            className={smallFieldClass}
-            value={execution.retry.backoffMs}
-            onChange={(event) =>
-              onChange({
-                ...execution,
-                retry: {
-                  ...execution.retry!,
-                  backoffMs: Math.max(0, Number(event.target.value) || 0),
-                },
-              })
-            }
-          />
-          <input
-            type="number"
-            aria-label="退避倍数"
-            className={smallFieldClass}
-            value={execution.retry.factor ?? 2}
-            onChange={(event) =>
-              onChange({
-                ...execution,
-                retry: {
-                  ...execution.retry!,
-                  factor: Math.max(1, Number(event.target.value) || 1),
-                },
-              })
-            }
-          />
-        </div>
-      )}
-
       {!validation.ok && (
         <p className="text-[10px] text-destructive">{validation.message}</p>
       )}
@@ -1154,29 +1087,6 @@ export function ExecutionEditor({
         <p className="text-[10px] text-muted-foreground">
           结束状态不接受动作；请使用 end 节点。
         </p>
-      )}
-
-      {execution.kind === 'invoke' && (
-        <div>
-          <div className={labelClass}>执行条件（JSONata 子集，可选）</div>
-          <VarsInput
-            mode="expression"
-            ariaLabel="invoke 执行条件"
-            placeholder="例如 vars.ready == true"
-            value={execution.invoke.when ?? ''}
-            onChange={(next) =>
-              update({
-                execution: {
-                  ...execution,
-                  invoke: {
-                    ...execution.invoke,
-                    when: next || undefined,
-                  },
-                },
-              })
-            }
-          />
-        </div>
       )}
     </div>
   );

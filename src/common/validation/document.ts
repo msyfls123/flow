@@ -408,6 +408,7 @@ function checkEdges(
 function blockersOf(edge: FlowEdge, byId: Map<string, FlowNode>): boolean {
   const source = byId.get(edge.source);
   if (!source) return false;
+  if (source.data.ui?.skip) return false;
   const execution = source.data.execution;
   if (!execution) return false;
   return execution.kind === 'invoke' || execution.kind === 'wait';
@@ -492,6 +493,7 @@ function checkCycles(doc: FlowDocument): Diagnostic[] {
         blockersOf(edge, byId),
     );
     const allBlocking = nodesInCycle.some((node) => {
+      if (node.data.ui?.skip) return false;
       const execution = node.data.execution;
       return execution?.kind === 'invoke' || execution?.kind === 'wait';
     });
@@ -520,6 +522,9 @@ function checkActions(
   for (const node of doc.nodes) {
     const execution = node.data.execution;
     if (!execution) continue;
+    if (node.data.ui?.skip && (node.type === 'task' || node.type === 'subflow')) {
+      continue;
+    }
 
     const steps =
       execution.kind === 'instant' || execution.kind === 'invoke'

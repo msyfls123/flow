@@ -599,6 +599,70 @@ describe('compileFlow', () => {
     expect(snapshot.context.vars.draft).toContain('示例补全');
   });
 
+  it('skips task nodes marked as skipped', () => {
+    const doc = documentWith(
+      [
+        makeNode('start', 'start'),
+        makeNode('task', 'task', {
+          ui: { skip: true },
+          execution: {
+            kind: 'invoke',
+            invoke: {
+              id: 'run',
+              type: 'unknown.action',
+              config: { demoError: 'should not run' },
+            },
+          },
+        }),
+        makeNode('end', 'end', {
+          execution: { kind: 'final', outcome: 'success' },
+        }),
+      ],
+      [makeEdge('e1', 'start', 'task'), makeEdge('e2', 'task', 'end')],
+    );
+
+    const snapshot = run(doc);
+    expect(snapshot.status).toBe('done');
+    expect(snapshot.value).toBe('end');
+    expect(snapshot.context.vars.task).toBeUndefined();
+  });
+
+  it('skips subflow nodes without entering child states', () => {
+    const doc = documentWith(
+      [
+        makeNode('start', 'root_start'),
+        makeNode('subflow', 'group', { ui: { skip: true } }),
+        makeNode('end', 'root_end', {
+          execution: { kind: 'final', outcome: 'success' },
+        }),
+        makeNode('start', 'inner_start', {}, 'group'),
+        makeNode('task', 'inner_task', {}, 'group'),
+        makeNode('end', 'inner_end', {
+          execution: { kind: 'final', outcome: 'success' },
+        }, 'group'),
+      ],
+      [
+        makeEdge('e1', 'root_start', 'group'),
+        makeEdge('e2', 'group', 'root_end'),
+        makeEdge('e3', 'inner_start', 'inner_task'),
+        makeEdge('e4', 'inner_task', 'inner_end'),
+      ],
+    );
+
+    const entered: string[] = [];
+    const result = compileFlow(doc, {
+      onStateEnter: (nodeId) => entered.push(nodeId),
+    });
+    expect(result.machine).not.toBeNull();
+    const actor = createActor(result.machine!);
+    actor.start();
+
+    expect(actor.getSnapshot().status).toBe('done');
+    expect(entered).toContain('group');
+    expect(entered).not.toContain('inner_start');
+    expect(entered).not.toContain('inner_task');
+  });
+
   it('compiles nested subflows as compound states', () => {
     const doc = documentWith(
       [

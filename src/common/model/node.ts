@@ -84,6 +84,8 @@ export interface NodeUi {
   color?: string;
   collapsed?: boolean;
   note?: string;
+  /** Skip execution while keeping the node (and its config) on the canvas. */
+  skip?: boolean;
 }
 
 export type FlowNodeData = {

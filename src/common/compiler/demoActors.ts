@@ -98,6 +98,7 @@ export function createDemoActors(
   const actors: Record<string, AnyActorLogic> = {};
 
   for (const node of doc.nodes) {
+    if (node.data.ui?.skip && node.type === 'task') continue;
     const invoke = node.data.execution;
     if (invoke?.kind !== 'invoke') continue;
     const src = `actor:${node.id}:${invoke.invoke.id}`;

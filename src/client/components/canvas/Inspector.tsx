@@ -13,6 +13,7 @@ import { ExecutionEditor } from './ExecutionEditor';
 import { ExpressionEditor } from './ExpressionEditor';
 import { FlowMetaPanel } from './FlowMetaPanel';
 import { NodeOutputSection } from './NodeOutput';
+import { NodeOptionsTabs } from './NodeOptionsTabs';
 import { VariablesPanel } from './VariablesPanel';
 
 const fieldClass =
@@ -95,6 +96,12 @@ function NodeInspector({ node }: { node: FlowNode }) {
           }
         />
       </div>
+
+      {node.type !== 'start' &&
+        node.type !== 'end' &&
+        !node.type.startsWith('logic-') && (
+          <NodeOptionsTabs node={node} update={update} />
+        )}
 
       {node.type === 'task' && (
         <ExecutionEditor node={node} update={update} />

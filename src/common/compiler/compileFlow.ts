@@ -541,6 +541,19 @@ function buildState(
   node: FlowNode,
   overrides?: Overrides,
 ): StateConfig {
+  // Skipped task/subflow nodes act as pass-through states: keep the node (and
+  // its config) but do not run actions, waits or children.
+  if (
+    node.data.ui?.skip &&
+    (node.type === 'task' || node.type === 'subflow')
+  ) {
+    const target =
+      firstTarget(doc, node.id, 'out', overrides) ??
+      firstTarget(doc, node.id, 'out:timeout', overrides) ??
+      sortedEdges(doc, node.id)[0]?.target;
+    return target ? { always: { target } } : { type: 'final' };
+  }
+
   switch (node.type) {
     case 'start': {
       const always = transitionsFor(
@@ -591,6 +604,9 @@ function collectBindings(doc: FlowDocument): CompileBindings {
   const delays: string[] = [];
 
   for (const node of doc.nodes) {
+    if (node.data.ui?.skip && (node.type === 'task' || node.type === 'subflow')) {
+      continue;
+    }
     const execution = node.data.execution;
     if (execution) {
       const steps =
