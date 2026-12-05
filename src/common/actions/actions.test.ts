@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { z } from 'zod';
 import {
   createDefaultDocument,
   createNode,
@@ -9,6 +10,21 @@ import {
   defaultActionRegistry,
   validateActionStep,
 } from './registry';
+import type { ActionDefinition } from './types';
+
+const cloudOnly: ActionDefinition = {
+  type: 'test.cloudOnly',
+  label: 'Cloud Only',
+  category: 'data',
+  availability: 'cloud',
+  schema: z.object({}),
+  fields: [],
+  async execute() {
+    return { value: null };
+  },
+};
+const cloudOnlyRegistry = new Map(defaultActionRegistry);
+cloudOnlyRegistry.set(cloudOnly.type, cloudOnly);
 
 const context = {
   meta: { runId: 'run', flowId: 'flow', nodeId: 'node', stepId: 'step' },
@@ -37,10 +53,18 @@ describe('action registry', () => {
 
     expect(
       validateActionStep(
+        { id: 'a', type: 'test.cloudOnly', config: {} },
+        { mode: 'demo', registry: cloudOnlyRegistry },
+      ).ok,
+    ).toBe(false);
+
+    // r2.* is now available in Demo mode through the in-browser R2 mock.
+    expect(
+      validateActionStep(
         { id: 'a', type: 'r2.putObject', config: { key: 'k' } },
         { mode: 'demo' },
       ).ok,
-    ).toBe(false);
+    ).toBe(true);
 
     expect(
       validateActionStep(

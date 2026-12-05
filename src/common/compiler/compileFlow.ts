@@ -7,7 +7,13 @@ import {
 } from 'xstate';
 import type { ActionRegistry } from '@/common/actions';
 import type { FlowContext, FlowDocument, FlowEdge, FlowNode } from '@/common/model';
-import { evaluateCondition, getPath, setPath } from '@/common/expression';
+import {
+  evaluateCondition,
+  evaluateExpression,
+  getPath,
+  normalizeExpression,
+  setPath,
+} from '@/common/expression';
 import {
   hasErrors,
   validateFlow,
@@ -140,6 +146,7 @@ function transitionTo(
   edge: FlowEdge,
   assignTo?: string,
   targetOverride?: string,
+  valueFrom?: string,
 ): TransitionFunction {
   const guard = edgeGuard(edge);
   const target = targetOverride ?? edge.target;
@@ -147,11 +154,15 @@ function transitionTo(
     if (guard && !guard(args)) return undefined;
     const context: Record<string, unknown> = {};
     if (assignTo && args.event && 'output' in args.event) {
-      context.vars = setPath(
-        args.context?.vars ?? {},
-        assignTo,
-        (args.event as { output: unknown }).output,
-      );
+      const output = (args.event as { output: unknown }).output;
+      const value = valueFrom?.trim()
+        ? evaluateExpression(normalizeExpression(valueFrom), {
+            vars: args.context?.vars ?? {},
+            meta: args.context?.meta ?? {},
+            output,
+          })
+        : output;
+      context.vars = setPath(args.context?.vars ?? {}, assignTo, value);
     }
     return Object.keys(context).length > 0
       ? { target, context }
@@ -186,6 +197,7 @@ function transitionsFor(
   handle: string,
   assignTo?: string,
   overrides?: Overrides,
+  valueFrom?: string,
 ): TransitionFunction[] {
   const override = overrideFor(overrides, nodeId, handle);
   if (override) {
@@ -200,12 +212,14 @@ function transitionsFor(
           type: 'custom',
         },
         assignTo,
+        undefined,
+        valueFrom,
       ),
     ];
   }
 
   return sortedEdges(doc, nodeId, handle).map((edge) =>
-    transitionTo(edge, assignTo),
+    transitionTo(edge, assignTo, undefined, valueFrom),
   );
 }
 
@@ -232,20 +246,28 @@ function instantEntry(
 
   return ({ context }: any) => {
     let vars = context?.vars ?? {};
+    const meta = context?.meta ?? {};
     for (const step of list) {
       if (step.when) {
-        const ok = evaluateCondition(step.when, {
-          vars,
-          meta: context?.meta ?? {},
-        });
+        const ok = evaluateCondition(step.when, { vars, meta });
         if (!ok) continue;
       }
 
+      const path = step.assignTo ?? step.id;
+      if (step.valueFrom?.trim()) {
+        // Select nested data from vars/meta instead of writing a literal or the
+        // whole action output.
+        vars = setPath(
+          vars,
+          path,
+          evaluateExpression(normalizeExpression(step.valueFrom), { vars, meta }),
+        );
+        continue;
+      }
+
       if (step.type === 'data.set') {
-        const path = step.assignTo ?? step.id;
         vars = setPath(vars, path, step.config?.value);
       } else if (step.type === 'data.template') {
-        const path = step.assignTo ?? step.id;
         vars = setPath(
           vars,
           path,
@@ -435,6 +457,7 @@ function buildTaskState(
       'out',
       execution.invoke.assignTo,
       overrides,
+      execution.invoke.valueFrom,
     );
     const errorTarget =
       firstTarget(doc, node.id, 'out:error', overrides) ??

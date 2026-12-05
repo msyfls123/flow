@@ -1,7 +1,14 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react';
 import { createActor } from 'xstate';
 import { CircleStop, ExternalLink, Play, Send, X } from 'lucide-react';
 import type { FlowDocument } from '@/common/model';
+import {
+  createFileRef,
+  formatBytes,
+  isFileRef,
+  isImageRef,
+  type FileRef,
+} from '@/common/model';
 import type { Diagnostic } from '@/common/validation';
 import { compileFlow } from '@/common/compiler';
 import type { RunStateView, ServerRunStatus } from '@/common/run/types';
@@ -50,9 +57,186 @@ function formatValue(value: unknown): string {
 }
 
 function valueType(value: unknown): string {
+  if (isFileRef(value)) return 'file';
   if (value === null) return 'null';
   if (Array.isArray(value)) return 'array';
   return typeof value;
+}
+
+/** Finds `FileRef`s nested inside runtime values (e.g. `http.request.file`). */
+function collectFileRefs(value: unknown, depth = 0): FileRef[] {
+  if (depth > 6) return [];
+  if (isFileRef(value)) return [value];
+  if (Array.isArray(value)) {
+    return value.flatMap((item) => collectFileRefs(item, depth + 1));
+  }
+  if (value && typeof value === 'object') {
+    return Object.values(value as Record<string, unknown>).flatMap((item) =>
+      collectFileRefs(item, depth + 1),
+    );
+  }
+  return [];
+}
+
+async function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(reader.error ?? new Error('读取文件失败'));
+    reader.readAsDataURL(file);
+  });
+}
+
+async function uploadFlowFile(flowId: string, file: File): Promise<FileRef> {
+  const form = new FormData();
+  form.append('file', file);
+  const response = await fetch(
+    `/api/flows/${encodeURIComponent(flowId)}/assets`,
+    { method: 'POST', body: form },
+  );
+  if (!response.ok) {
+    const body = (await response.json().catch(() => null)) as {
+      error?: { message?: string };
+    } | null;
+    throw new Error(body?.error?.message ?? '上传文件失败');
+  }
+  return (await response.json()) as FileRef;
+}
+
+function RuntimeFile({ file }: { file: FileRef }) {
+  // Prefer the authenticated proxy so previews work against the local R2 bucket
+  // in development; fall back to the public URL / inline data URL.
+  const src =
+    file.dataUrl ??
+    (file.key
+      ? `/api/runs/assets?key=${encodeURIComponent(file.key)}`
+      : file.url);
+  return (
+    <div className="mt-0.5 space-y-0.5">
+      {isImageRef(file) && src && (
+        <a href={src} target="_blank" rel="noreferrer" title={file.filename}>
+          <img
+            src={src}
+            alt={file.filename}
+            className="max-h-16 rounded border border-border object-contain"
+          />
+        </a>
+      )}
+      <div className="flex items-center gap-1">
+        <span
+          className="min-w-0 truncate font-mono text-foreground/80"
+          title={file.key ?? file.filename}
+        >
+          {file.filename}
+        </span>
+        <span className="shrink-0 text-[9px] text-muted-foreground">
+          {formatBytes(file.size)}
+        </span>
+        {src && (
+          <a
+            href={src}
+            download={file.filename}
+            target="_blank"
+            rel="noreferrer"
+            className="shrink-0 text-[9px] text-blue-600 hover:underline"
+          >
+            下载
+          </a>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function RuntimeValue({ value }: { value: unknown }) {
+  const files = collectFileRefs(value);
+  return (
+    <div>
+      {!isFileRef(value) && (
+        <div
+          className="truncate font-mono text-foreground/80"
+          title={formatValue(value)}
+        >
+          {formatValue(value)}
+        </div>
+      )}
+      {files.map((file, index) => (
+        <RuntimeFile
+          key={`${file.key ?? file.url ?? file.filename}:${index}`}
+          file={file}
+        />
+      ))}
+    </div>
+  );
+}
+
+function RunFileField({
+  variable,
+  value,
+  cloud,
+  flowId,
+  onChange,
+}: {
+  variable: { key: string };
+  value: unknown;
+  cloud: boolean;
+  flowId: string;
+  onChange: (value: unknown) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const current = isFileRef(value) ? value : null;
+
+  const pick = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    setBusy(true);
+    setError(null);
+    try {
+      if (cloud) {
+        onChange(await uploadFlowFile(flowId, file));
+      } else {
+        onChange(
+          createFileRef({
+            filename: file.name,
+            mime: file.type || 'application/octet-stream',
+            size: file.size,
+            dataUrl: await readFileAsDataUrl(file),
+          }),
+        );
+      }
+    } catch (uploadError) {
+      setError(
+        uploadError instanceof Error ? uploadError.message : '上传文件失败',
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="flex flex-col gap-0.5 text-[10px]">
+      <div className="flex items-center gap-2">
+        <span className="w-20 shrink-0 truncate font-mono" title={variable.key}>
+          {variable.key}
+        </span>
+        <input
+          type="file"
+          aria-label={`上传 ${variable.key}`}
+          className="min-w-0 flex-1 text-[10px] file:mr-1 file:rounded file:border file:border-border file:bg-background file:px-1 file:py-0.5 file:text-[10px]"
+          disabled={busy}
+          onChange={pick}
+        />
+      </div>
+      {current && (
+        <div className="pl-20 text-[9px] text-muted-foreground">
+          {current.filename} · {formatBytes(current.size)}
+        </div>
+      )}
+      {error && <div className="pl-20 text-[9px] text-destructive">{error}</div>}
+    </div>
+  );
 }
 
 function stateLabel(doc: FlowDocument, id: string): string {
@@ -307,6 +491,7 @@ export function RunPanel({
     editorRef.send({ type: 'RUN_CLEAR' });
 
     const result = compileFlow(doc, {
+      mode: 'cloud',
       initialVars: resolveRunVars(doc, runVars),
     });
     setDiagnostics(result.diagnostics);
@@ -373,6 +558,7 @@ export function RunPanel({
     visitedSet.current = new Set();
 
     const result = compileFlow(doc, {
+      mode: 'demo',
       initialVars: resolveRunVars(doc, runVars),
       onStateEnter: (nodeId) => {
         if (!visitedSet.current.has(nodeId)) {
@@ -645,11 +831,12 @@ export function RunPanel({
     <div className="absolute inset-x-2 bottom-2 z-30 flex max-h-[45vh] flex-col rounded-lg border bg-card/95 text-card-foreground shadow-xl backdrop-blur">
       <div className="flex items-center gap-2 border-b px-3 py-2">
         <span className="text-xs font-semibold">运行</span>
-        {cloud && (
-          <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
-            服务端
-          </span>
-        )}
+        <span
+          className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground"
+          title="当前编辑器的运行模式"
+        >
+          mode: {cloud ? 'cloud' : 'demo'}
+        </span>
         <span
           className={cn(
             'rounded px-1.5 py-0.5 text-[10px] font-medium',
@@ -773,12 +960,7 @@ export function RunPanel({
                         {valueType(value)}
                       </span>
                     </div>
-                    <div
-                      className="truncate font-mono text-foreground/80"
-                      title={formatValue(value)}
-                    >
-                      {formatValue(value)}
-                    </div>
+                    <RuntimeValue value={value} />
                   </div>
                 ))}
               </div>
@@ -811,6 +993,23 @@ export function RunPanel({
                         />
                         <span className="font-mono">{variable.key}</span>
                       </label>
+                    );
+                  }
+                  if (variable.type === 'file') {
+                    return (
+                      <RunFileField
+                        key={variable.key}
+                        variable={variable}
+                        value={value}
+                        cloud={cloud}
+                        flowId={doc.id}
+                        onChange={(next) =>
+                          setRunVars((current) => ({
+                            ...current,
+                            [variable.key]: next,
+                          }))
+                        }
+                      />
                     );
                   }
                   if (variable.type === 'number') {

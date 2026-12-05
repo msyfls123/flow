@@ -1,5 +1,6 @@
 import type { ActionStep } from '@/common/model';
 import { builtinActions } from './builtin';
+import { customActions } from './custom';
 import type {
   ActionCategory,
   ActionDefinition,
@@ -16,7 +17,33 @@ export function createActionRegistry(
   return registry;
 }
 
-export const defaultActionRegistry: ActionRegistry = createActionRegistry();
+export const defaultActionRegistry: ActionRegistry = createActionRegistry(
+  customActions,
+);
+
+/**
+ * Registers an action in the shared registry at runtime. Prefer adding
+ * definitions to `customActions` for actions that must exist in both the editor
+ * and the server bundle.
+ */
+export function registerAction(
+  definition: ActionDefinition,
+  options: { override?: boolean } = {},
+): void {
+  if (!options.override && defaultActionRegistry.has(definition.type)) {
+    throw new Error(`动作 "${definition.type}" 已注册`);
+  }
+  defaultActionRegistry.set(definition.type, definition);
+}
+
+export function registerActions(
+  definitions: ActionDefinition[],
+  options: { override?: boolean } = {},
+): void {
+  for (const definition of definitions) {
+    registerAction(definition, options);
+  }
+}
 
 export function getActionDefinition(
   type: string,

@@ -1,8 +1,10 @@
 import { z } from 'zod';
 import { evaluateExpression } from '@/common/expression';
+import { isFileRef, isTextMime, type FileRef } from '@/common/model';
 import type {
   ActionDefinition,
   ActionField,
+  ActionMeta,
   ActionOutput,
 } from './types';
 
@@ -34,18 +36,184 @@ function withDemo<T extends z.ZodRawShape>(schema: z.ZodObject<T>) {
 export function renderTemplate(
   template: string,
   vars: Record<string, unknown>,
+  meta: Record<string, unknown> = {},
 ): string {
   return template.replace(/\{\{\s*([^}]+?)\s*\}\}/g, (_, expression: string) => {
     try {
       const value = evaluateExpression(expression.trim(), {
         vars,
-        meta: {},
+        meta,
       });
       return value == null ? '' : String(value);
     } catch {
       return '';
     }
   });
+}
+
+/**
+ * Resolves a config field that may be a full template or a raw variable path
+ * (`vars.file`). Unlike `renderTemplate`, this preserves objects so callers can
+ * read a `FileRef` instead of `[object Object]`.
+ */
+export function resolveTemplateValue(
+  template: string,
+  vars: Record<string, unknown>,
+  meta: Record<string, unknown> = {},
+): unknown {
+  const trimmed = template.trim();
+  const match = /^\{\{\s*([^}]+?)\s*\}\}$/.exec(trimmed);
+  const expression =
+    match?.[1] ?? (/^(vars|meta)\./.test(trimmed) ? trimmed : null);
+  if (!expression) return renderTemplate(template, vars, meta);
+  try {
+    return evaluateExpression(expression, { vars, meta });
+  } catch {
+    return renderTemplate(template, vars, meta);
+  }
+}
+
+/**
+ * In-browser R2 mock used by Demo mode. Objects live in memory for the current
+ * page session; `FileRef.dataUrl` keeps previews working without a backend.
+ */
+interface DemoR2Record {
+  key: string;
+  filename: string;
+  mime: string;
+  size: number;
+  dataUrl: string;
+  text?: string;
+}
+
+const demoR2Store = new Map<string, DemoR2Record>();
+
+function demoR2Key(
+  rawKey: string,
+  meta: ActionMeta,
+  fallback: string,
+): string {
+  if (rawKey.startsWith('flows/')) return rawKey;
+  if (rawKey) return `flows/${meta.flowId || 'local'}/${rawKey}`;
+  return `flows/${meta.flowId || 'local'}/${meta.nodeId || 'node'}/${fallback}`;
+}
+
+function textDataUrl(mime: string, text: string): string {
+  return `data:${mime},${encodeURIComponent(text)}`;
+}
+
+function dataUrlSize(url: string): number {
+  const match = /^data:([^;,]*)(;base64)?,([\s\S]*)$/.exec(url);
+  if (!match) return 0;
+  const payload = match[3] ?? '';
+  if (match[2]) {
+    const padding = payload.endsWith('==') ? 2 : payload.endsWith('=') ? 1 : 0;
+    return Math.max(0, Math.floor((payload.length * 3) / 4) - padding);
+  }
+  try {
+    return new TextEncoder().encode(decodeURIComponent(payload)).byteLength;
+  } catch {
+    return payload.length;
+  }
+}
+
+function decodeBase64Text(payload: string): string | undefined {
+  if (typeof atob !== 'function') return undefined;
+  try {
+    const binary = atob(payload);
+    const bytes = new Uint8Array(binary.length);
+    for (let index = 0; index < binary.length; index += 1) {
+      bytes[index] = binary.charCodeAt(index);
+    }
+    return new TextDecoder().decode(bytes);
+  } catch {
+    return undefined;
+  }
+}
+
+function demoRecordFromDataUrl(
+  dataUrl: string,
+  base: Partial<DemoR2Record> = {},
+): DemoR2Record {
+  const match = /^data:([^;,]*)(;base64)?,([\s\S]*)$/.exec(dataUrl);
+  const mime = match?.[1] || base.mime || 'application/octet-stream';
+  const payload = match?.[3] ?? '';
+  const text = !match
+    ? base.text
+    : match[2]
+      ? isTextMime(mime)
+        ? decodeBase64Text(payload)
+        : undefined
+      : decodeURIComponent(payload);
+  return {
+    key: base.key ?? '',
+    filename: base.filename ?? 'file',
+    mime,
+    size: base.size ?? dataUrlSize(dataUrl),
+    dataUrl,
+    ...(text !== undefined ? { text } : {}),
+  };
+}
+
+function demoReadFile(value: unknown): DemoR2Record | null {
+  if (isFileRef(value)) {
+    if (value.dataUrl) {
+      return demoRecordFromDataUrl(value.dataUrl, {
+        key: value.key ?? '',
+        filename: value.filename,
+        mime: value.mime,
+        size: value.size,
+      });
+    }
+    if (value.key) return demoR2Store.get(value.key) ?? null;
+    return null;
+  }
+  if (typeof value === 'string') {
+    if (value.startsWith('data:')) return demoRecordFromDataUrl(value);
+    return demoR2Store.get(value) ?? null;
+  }
+  if (value && typeof value === 'object') {
+    const item = value as Record<string, unknown>;
+    if (typeof item.key === 'string') {
+      return demoR2Store.get(item.key) ?? null;
+    }
+  }
+  return null;
+}
+
+function demoFileRef(record: DemoR2Record): FileRef {
+  return {
+    kind: 'file',
+    key: record.key,
+    filename: record.filename,
+    mime: record.mime,
+    size: record.size,
+    dataUrl: record.dataUrl,
+  };
+}
+
+function demoGetValue(
+  record: DemoR2Record,
+  filename?: string,
+): Record<string, unknown> {
+  const name = filename?.trim() || record.filename;
+  const file = { ...demoFileRef(record), filename: name };
+  const value: Record<string, unknown> = {
+    key: record.key,
+    filename: name,
+    mime: record.mime,
+    size: record.size,
+    file,
+  };
+  if (isTextMime(record.mime) && record.text !== undefined) {
+    value.body = record.text;
+    try {
+      value.json = JSON.parse(record.text);
+    } catch {
+      // Not JSON.
+    }
+  }
+  return value;
 }
 
 export const builtinActions: ActionDefinition<any>[] = [
@@ -99,6 +267,7 @@ export const builtinActions: ActionDefinition<any>[] = [
       z.object({
         input: z.string().default(''),
         labels: z.array(z.string()).optional(),
+        model: z.string().optional(),
         demoLabel: z.string().optional(),
         demoScore: z.number().optional(),
       }),
@@ -110,6 +279,12 @@ export const builtinActions: ActionDefinition<any>[] = [
         label: '候选标签',
         type: 'tags',
         placeholder: '用逗号分隔，例如：正向,负向',
+      },
+      {
+        key: 'model',
+        label: '模型',
+        type: 'text',
+        placeholder: '留空使用默认模型',
       },
       { key: 'demoLabel', label: 'Demo 标签', type: 'text' },
       { key: 'demoScore', label: 'Demo 分数', type: 'number' },
@@ -128,52 +303,140 @@ export const builtinActions: ActionDefinition<any>[] = [
     type: 'r2.putObject',
     label: 'R2 写入对象',
     category: 'storage',
-    availability: 'cloud',
+    availability: 'both',
     schema: withDemo(
       z.object({
         key: z.string().default(''),
+        source: z.string().optional(),
         body: z.string().optional(),
         contentType: z.string().optional(),
       }),
     ),
     fields: [
-      { key: 'key', label: '对象 Key', type: 'text', placeholder: 'runs/{{ meta.runId }}/out.json' },
-      { key: 'body', label: '内容', type: 'textarea' },
+      {
+        key: 'key',
+        label: '对象 Key',
+        type: 'text',
+        placeholder: 'flows/{{ meta.flowId }}/out.json',
+        description: '相对 key 会存入 flows/<flowId>/，留空则按节点自动命名',
+      },
+      {
+        key: 'source',
+        label: '文件变量',
+        type: 'text',
+        placeholder: '例如 vars.attachment 或 {{ vars.response.file }}',
+        description: '留空则写入下面的文本内容',
+      },
+      { key: 'body', label: '文本内容', type: 'textarea', description: '支持 {{ vars.x }} 模板' },
       { key: 'contentType', label: 'Content-Type', type: 'text' },
       ...demoFields,
     ],
-    async execute({ config }) {
-      return {
-        value: {
-          key: config.key,
-          size: config.body?.length ?? 0,
-          etag: 'demo-etag',
-        },
+    async execute({ config, vars, meta }) {
+      const rawKey = renderTemplate(
+        config.key ?? '',
+        vars,
+        { ...meta },
+      ).trim();
+      const contentType =
+        typeof config.contentType === 'string' && config.contentType.trim()
+          ? config.contentType.trim()
+          : undefined;
+      const source = String(config.source ?? '').trim();
+
+      if (source) {
+        const value = resolveTemplateValue(source, vars, { ...meta });
+        const file = demoReadFile(value);
+        if (!file) {
+          throw new Error(
+            `无法从文件变量读取文件：${source}（Demo 模式请先在运行变量里选择文件）`,
+          );
+        }
+        const key = demoR2Key(rawKey, meta, file.filename);
+        const mime = contentType ?? file.mime;
+        const record: DemoR2Record = { ...file, key, mime };
+        demoR2Store.set(key, record);
+        return { value: demoFileRef(record) };
+      }
+
+      const body = renderTemplate(config.body ?? '', vars, { ...meta });
+      const mime = contentType ?? 'text/plain; charset=utf-8';
+      const key = demoR2Key(rawKey, meta, 'object');
+      const record: DemoR2Record = {
+        key,
+        filename: key.split('/').pop() || 'object',
+        mime,
+        size: new TextEncoder().encode(body).byteLength,
+        dataUrl: textDataUrl(mime, body),
+        text: body,
       };
+      demoR2Store.set(key, record);
+      return { value: demoFileRef(record) };
     },
   },
   {
     type: 'r2.getObject',
     label: 'R2 读取对象',
     category: 'storage',
-    availability: 'cloud',
+    availability: 'both',
     schema: withDemo(
       z.object({
         key: z.string().default(''),
+        source: z.string().optional(),
+        filename: z.string().optional(),
         demoBody: z.unknown().optional(),
       }),
     ),
     fields: [
-      { key: 'key', label: '对象 Key', type: 'text' },
+      {
+        key: 'key',
+        label: '对象 Key',
+        type: 'r2-key',
+        placeholder: 'flows/<flowId>/...',
+        description: '可手动填写、从流程文件选择，或使用 {{ vars.x }} 模板',
+      },
+      {
+        key: 'source',
+        label: '或从变量读取',
+        type: 'text',
+        placeholder: '例如 vars.file 或 {{ vars.response.file }}',
+      },
+      { key: 'filename', label: '文件名（可选）', type: 'text' },
       { key: 'demoBody', label: 'Demo 内容', type: 'text' },
       ...demoFields,
     ],
-    async execute({ config }) {
+    async execute({ config, vars, meta }) {
+      const source = String(config.source ?? '').trim();
+      let key = '';
+      if (source) {
+        const value = resolveTemplateValue(source, vars, { ...meta });
+        const file = demoReadFile(value);
+        if (file) {
+          const fileKey = file.key || demoR2Key('', meta, file.filename);
+          const record = file.key === fileKey ? file : { ...file, key: fileKey };
+          return {
+            value: demoGetValue(
+              record,
+              config.filename ? renderTemplate(config.filename, vars, { ...meta }) : undefined,
+            ),
+          };
+        }
+        key = typeof value === 'string' ? value : '';
+      } else {
+        key = renderTemplate(config.key ?? '', vars, { ...meta }).trim();
+      }
+
+      const record = key ? demoR2Store.get(key) : undefined;
+      if (!record) {
+        if (config.demoBody !== undefined) {
+          return { value: { key, body: config.demoBody } };
+        }
+        throw new Error(`R2 对象不存在：${key || source}`);
+      }
       return {
-        value: {
-          key: config.key,
-          body: config.demoBody ?? null,
-        },
+        value: demoGetValue(
+          record,
+          config.filename ? renderTemplate(config.filename, vars, { ...meta }) : undefined,
+        ),
       };
     },
   },
@@ -187,12 +450,26 @@ export const builtinActions: ActionDefinition<any>[] = [
         to: z.string().default(''),
         subject: z.string().optional(),
         body: z.string().optional(),
+        html: z.string().optional(),
+        images: z.record(z.string(), z.string()).optional(),
       }),
     ),
     fields: [
       { key: 'to', label: '收件人', type: 'text', placeholder: 'team@example.com' },
       { key: 'subject', label: '主题', type: 'text', placeholder: '支持 {{ vars.topic }}' },
-      { key: 'body', label: '正文', type: 'textarea' },
+      { key: 'body', label: '正文（纯文本）', type: 'textarea' },
+      {
+        key: 'html',
+        label: '正文（HTML）',
+        type: 'textarea',
+        description: '图片可用 {{ images.logo }} 引用 R2 文件',
+      },
+      {
+        key: 'images',
+        label: '图片',
+        type: 'keyvalue',
+        description: '名称 → R2 key、public URL 或 {{ vars.file.key }}',
+      },
       ...demoFields,
     ],
     async execute({ config, meta }) {
@@ -216,6 +493,7 @@ export const builtinActions: ActionDefinition<any>[] = [
         method: z.enum(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']).default('GET'),
         headers: z.record(z.string(), z.string()).optional(),
         body: z.string().optional(),
+        responseType: z.enum(['auto', 'json', 'text', 'file']).default('auto'),
         demoStatus: z.number().optional(),
         demoBody: z.unknown().optional(),
       }),
@@ -231,6 +509,18 @@ export const builtinActions: ActionDefinition<any>[] = [
           label: value,
         })),
         defaultValue: 'GET',
+      },
+      {
+        key: 'responseType',
+        label: '响应类型',
+        type: 'select',
+        options: [
+          { value: 'auto', label: '自动（二进制存 R2）' },
+          { value: 'json', label: 'JSON' },
+          { value: 'text', label: '文本' },
+          { value: 'file', label: '文件' },
+        ],
+        defaultValue: 'auto',
       },
       {
         key: 'headers',

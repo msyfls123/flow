@@ -148,7 +148,7 @@ export function Flow({
   }, [actorRef]);
 
   const exportDefinition = useCallback(() => {
-    const result = compileFlow(doc);
+    const result = compileFlow(doc, { mode });
     if (!result.ok || !result.definition) {
       setFeedback(
         result.diagnostics.find((item) => item.severity === 'error')?.message ??

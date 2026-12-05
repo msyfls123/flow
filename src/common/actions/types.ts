@@ -18,7 +18,9 @@ export type ActionFieldType =
   | 'select'
   | 'tags'
   /** Editable name/value pairs, stored as `Record<string, string>`. */
-  | 'keyvalue';
+  | 'keyvalue'
+  /** R2 key input with a picker for files under `flows/<flowId>/`. */
+  | 'r2-key';
 
 export interface ActionField {
   key: string;

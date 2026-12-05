@@ -20,7 +20,7 @@ interface ExpressionEditorProps {
 }
 
 const TOKEN_PATTERN =
-  /("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\$[A-Za-z_]\w*|\b(?:and|or|not|true|false|null)\b|\b(?:vars|meta|event)\b|\b\d+(?:\.\d+)?\b|==|!=|<=|>=|[=<>+\-*/%!]|[A-Za-z_]\w*)/g;
+  /("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\$[A-Za-z_]\w*|\b(?:and|or|not|true|false|null)\b|\b(?:vars|meta|event|output)\b|\b\d+(?:\.\d+)?\b|==|!=|<=|>=|[=<>+\-*/%!]|[A-Za-z_]\w*)/g;
 
 function tokenClass(token: string): string {
   if (token.startsWith('"') || token.startsWith("'")) return 'text-emerald-600';
@@ -28,7 +28,7 @@ function tokenClass(token: string): string {
   if (['and', 'or', 'not', 'true', 'false', 'null'].includes(token)) {
     return 'font-medium text-sky-600';
   }
-  if (['vars', 'meta', 'event'].includes(token)) {
+  if (['vars', 'meta', 'event', 'output'].includes(token)) {
     return 'font-medium text-amber-600';
   }
   if (/^\d/.test(token)) return 'text-rose-600';

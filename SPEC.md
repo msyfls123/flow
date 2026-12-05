@@ -374,8 +374,14 @@ export interface ActionStep {
   type: ActionType;
   /** 由动作注册表的 Zod schema 校验 */
   config: Record<string, unknown>;
-  /** 将动作输出写入 context.vars 的指定路径 */
+  /** 将写入值落到 context.vars 的目标路径（变量 key） */
   assignTo?: string;
+  /**
+   * 可选 JSONata，选取要写入的值。invoke 额外提供 `output`
+   * （动作返回值）；instant 只有 `vars` / `meta`。
+   * 留空时 invoke 写完整输出，data.set 写 config.value。
+   */
+  valueFrom?: string;
   /** JSONata 布尔表达式；false 时跳过该步骤 */
   when?: string;
 }
@@ -783,7 +789,7 @@ const points = tree<LayoutNode>()
 - 运行出错时高亮出错节点：invoke 失败会把 `meta.errorNodeId` 写入 context，画布用红色边框/指示点标记；RunPanel 状态显示为失败。
 - 运行面板打开即进入只读模式：工具栏（标题、撤销/重做、新建、布局、删除、模板重置）、画布拖拽/连线/重连/删除键、节点内联按钮与子流程缩放、Inspector 表单全部锁定，并显示「运行中已锁定」提示；仍可选择节点查看属性。
 - 关闭 RunPanel 会解除锁定并发送 `RUN_CLEAR` 清除 active/visited/error 高亮；本地运行会同时停止 actor，云端运行保持运行（轮询暂停，重新打开面板后恢复）。
-- RunPanel 右侧展示「运行时变量」：实时 `context.vars` 的 key、类型与实际值（本地订阅 / 云端轮询同步），无需在 Inspector 中查看。
+- RunPanel 右侧展示「运行时变量」：实时 `context.vars` 的 key、类型与实际值（本地订阅 / 云端轮询同步），无需在 Inspector 中查看。值为 `FileRef`（含嵌套在对象/数组中的文件）时，图片显示缩略图，其他文件显示文件名、大小与下载链接。
 
 ### 6.10 变量查看与表达式辅助
 
@@ -791,8 +797,8 @@ const points = tree<LayoutNode>()
 - 同一空状态提供「流程信息」：直接编辑 `meta.description` 与 `meta.tags`（回车/逗号添加标签，点击 × 删除），通过 `META_UPDATE` 进入文档、撤销栈与持久化。
 - 声明变量支持增删改：key、类型（`string/number/boolean/object/file/any`）、默认值、描述；通过 `VARIABLES_SET` 写入文档并参与持久化/撤销。
 - 运行时 vars 来自 editor context 的 `lastRun` 快照，不写入文档、不进入撤销栈、不参与持久化；重新运行时清空，重置流程时清空。
-- 运行面板提供「运行变量」覆盖区：启动前可改本次运行的初始值，`compileFlow` 的 `initialVars` 会覆盖声明变量的默认值。
-- 任务节点的 Inspector 提供「写入变量」：`instant` 节点可增删 `data.set` / `data.template` 步骤并配置 `assignTo`；`invoke` 节点可配置输出写入路径。
+- 运行面板提供「运行变量」覆盖区：启动前可改本次运行的初始值，`compileFlow` 的 `initialVars` 会覆盖声明变量的默认值。`file` 类型变量提供文件选择器：云端上传到 `POST /api/flows/:id/assets`（存入 `flows/<flowId>/assets/`），Demo 模式读取为 data URL。
+- 任务节点的 Inspector 提供「写入变量」：`instant` 节点可增删 `data.set` / `data.template` 步骤并配置 `assignTo` 与可选的 JSONata `valueFrom`；`invoke` 节点可配置输出写入路径 `assignTo` 与可选的 `valueFrom`（可访问 `output` / `vars` / `meta`）。
 - ExpressionEditor 的「变量」按钮打开同一变量面板浮层；点击条目会把 `vars.key` 或 `vars["node-id"]` 插入到光标处。
 - 带连字符的键统一使用括号字符串写法，避免 `-` 被解析成减号。
 
@@ -1404,10 +1410,10 @@ export type ActionRegistry = Map<string, ActionDefinition>;
 | --- | --- | --- | --- | --- |
 | `ai.complete` | AI | cloud / demo(mock) | `{ text, usage }` | Workers AI 或 AI Gateway 文本生成 |
 | `ai.classify` | AI | cloud / demo(mock) | `{ label, score }` | 分类/情感等 |
-| `r2.putObject` | storage | cloud | `{ key, size, etag }` | 写入 R2，key 支持模板 |
-| `r2.getObject` | storage | cloud | `{ key, mime, size, url }` | 返回元信息与短期访问地址，不内联大文件 |
-| `email.send` | email | cloud / demo(mock) | `{ messageId }` | Email Routing 或第三方 provider |
-| `http.request` | http | cloud(real) / demo(mock) | `{ status, headers, body }` | Cloud 发真实请求：可配 headers/body、超时、1MB 上限、可选域名白名单 |
+| `r2.putObject` | storage | both（cloud 真实 / demo 内存 mock） | `FileRef` | 从文件变量（`source`）或文本 `body` 写入；key 支持模板，默认归入 `flows/<flowId>/` |
+| `r2.getObject` | storage | both（cloud 真实 / demo 内存 mock） | `{ key, filename, mime, size, url, file, body? }` | 按 key 或文件变量读取；文本类型额外返回 `body`，二进制返回 `file` 引用 |
+| `email.send` | email | cloud / demo(mock) | `{ ok, to, from, messageId }` | 支持 HTML 正文；`images` 把名称映射为 R2 文件并以 `{{ images.name }}` 插入 |
+| `http.request` | http | cloud(real) / demo(mock) | `{ status, headers, body }` / `{ status, headers, file }` | Cloud 发真实请求：可配 headers/body、超时；文本 1MB；`responseType=file`/二进制返回内联 `FileRef`（不自动写 R2） |
 | `data.set` | data | both | 写入的值 | 字面量或 JSONata |
 | `data.template` | data | both | 渲染后的字符串/对象 | 字符串模板 |
 | `data.validate` | data | both | `{ valid, errors }` | 使用 Zod schema 校验上下文 |
@@ -1489,6 +1495,63 @@ Demo 模式下，审批在运行面板中以弹窗模拟。
 - R2 桶保持私有；访问通过 Worker 鉴权代理或短期签名 URL。
 - AI 提示词与输出按用户隔离；日志中不记录完整提示词与密钥。
 - 所有动作在 Cloud 中按 run 隔离，用户只能读取自己的 run。
+
+### 10.8 注册新 Action 与 Cloud 映射
+
+内置动作定义在 `src/common/actions/builtin.ts`，Cloud 实现集中在
+`src/server/runActions.ts` 的 `CLOUD_ACTION_FACTORIES`。两者保持一一对应：
+
+- 每个 **异步** 内置动作必须有同名 factory；`runActions.test.ts` 会断言覆盖，
+  并校验不存在多余的 factory。
+- `data.set` / `data.template` / `data.validate` 等同步纯动作列入
+  `CLOUD_PASSTHROUGH_ACTIONS`，在两侧使用同一实现。
+- 如果某个异步动作缺少 factory，`createCloudActionRegistry()` 会把它标记为
+  demo-only，Cloud 校验会拒绝执行，而不是静默跑 mock。
+- `ai.complete` / `ai.classify` 优先使用 `env.AI`；没有 AI 绑定时回退到 Demo 实现。
+
+注册自定义动作：
+
+1. 在 `src/common/actions/custom.ts` 的 `customActions` 中添加 `ActionDefinition`
+   （schema、fields、Demo `execute`、`availability`）。
+2. 如需 Cloud 执行，在 `src/server/customActions.ts` 的 `customCloudActions`
+   中添加同名 factory（`(context) => ActionDefinition`）。
+3. 编辑器通过 `defaultActionRegistry` 自动列出该动作；Cloud 运行会合并
+   `customCloudActions`。
+
+运行时也可以调用 `registerAction(definition, { override? })` /
+`registerActions(definitions, { override? })` 注册，但需要在创建 run 之前完成；
+跨端共享的动作优先写入 `customActions`，避免客户端与服务端 bundle 不一致。
+
+> 拆分原则：`src/common/actions` 只放 schema、字段与纯/Demo 实现；任何依赖
+> `env`、R2、AI、Email 的代码都放在 `src/server`。
+
+### 10.9 运行时文件（FileRef）
+
+运行时文件用可 JSON 序列化的 `FileRef` 表示，存放在 `src/common/model/file.ts`：
+
+```ts
+export interface FileRef {
+  kind: 'file';
+  key?: string;        // R2 对象 key（云端上传/r2.* 输出）
+  filename: string;
+  mime: string;
+  size: number;
+  url?: string;        // 公共域名 URL（见下）
+  dataUrl?: string;    // Demo 模式内联预览
+}
+```
+
+- 文件变量来源：RunPanel 文件选择器上传，或前序节点写入（`http.request` / `r2.getObject` 返回 `file`）。
+- **r2 数据按流程共享**：`r2.putObject` / `r2.getObject` 使用 `flows/<flowId>/` 前缀，而不是 `runs/<runId>/`。显式 `flows/` key 原样使用；其他 key 相对流程根（`flows/<flowId>/<key>`）；留空 key 落到 `flows/<flowId>/<nodeId>/<filename>`。同一 flow 的不同 run / 节点可读写同一份数据。
+- **所有运行时文件都在 `flows/<flowId>/` 下**：`http.request` 的二进制响应不自动写 R2，而是返回内联 `FileRef`（`dataUrl`）；需要持久化时用后续 `r2.putObject` 的 `source` 读取该变量（如 `{{ vars.response.file }}`）再写入。
+- 云端上传：`POST /api/flows/:id/assets`（multipart `file`）→ `flows/<flowId>/assets/<uuid>-<name>`，返回 `FileRef`；需登录且是该流程的 owner。
+- 文件列表：`GET /api/flows/:id/assets` → `{ files: FileRef[] }`，供 `r2.getObject` 的 key 选择器与运行时文件选择使用。
+- 本地预览：`GET /api/runs/assets?key=` 鉴权代理 `flows/` 下的对象（校验 flow owner；兼容旧的 `runs/` 对象并校验 run owner），RunPanel 的图片与下载优先走该代理，避免本地 miniflare R2 与线上公共域名不一致。
+- `FLOW_ASSETS` 已开通公共域名 `https://flow-assets.ebichu.cc`（可用 `R2_PUBLIC_BASE_URL` 覆盖）；`FileRef.url` 默认指向该域名，邮件图片等外部场景使用它。
+- `src/server/assets.ts` 统一解析文件值：`FileRef`、public URL、R2 key、data URL。`readFileValue()` 返回 bytes/mime/size；`resolveR2KeyFromValue()` 只取 key。
+- 文本响应/对象内联进 `vars.body`；二进制不内联，只保留 `FileRef`，RunPanel 用代理 URL 展示图片、文件名与下载链接。
+- `email.send` 的 `images` 字段把名称映射到 key / public URL / `{{ vars.file.key }}`，运行时解析为公共 URL 后替换 HTML 中的 `{{ images.<name> }}`。
+- **Demo 模式本地 R2 mock**：`r2.putObject` / `r2.getObject` 在 `availability = both`，Demo 使用 `src/common/actions/builtin.ts` 里的内存 `demoR2Store`，对象以 `FileRef.dataUrl` 形式保留在当前页面会话；key 规则与 Cloud 一致（`flows/<flowId>/...`）。刷新页面后内存清空。
 
 ## 11. 数据持久化
 
@@ -1792,10 +1855,11 @@ END;
 | 前缀 | 用途 |
 | --- | --- |
 | `flows/<flowId>/thumb.png` | 列表缩略图 |
-| `flows/<flowId>/assets/<assetId>` | 用户上传资产 |
+| `flows/<flowId>/assets/<uuid>-<name>` | 用户上传资产 / 运行时文件变量 |
 | `flows/<flowId>/exports/<version>.json` | 版本导出 |
-| `runs/<runId>/<nodeId>/<stepId>/<filename>` | 动作大结果 |
-| `runs/<runId>/logs/...` | 可选运行附件 |
+| `flows/<flowId>/<nodeId>/<filename>` | `r2.putObject` 写入的对象（key 留空时为节点自动命名） |
+
+所有运行时 R2 数据都以流程为根，同一 flow 的不同 run 共享；不再使用 `runs/<runId>/` 前缀。
 
 - 桶 `flow-assets` 私有；读取通过 `GET /api/assets?key=...` 鉴权代理。
 - 上传通过 `POST /api/flows/:id/assets`（multipart，单文件 ≤ 25MB）；key 由服务端生成，禁止客户端任意指定前缀。
@@ -2351,6 +2415,7 @@ src/
     actions/
       registry.ts
       builtin.ts
+      custom.ts
       types.ts
     layout/
       d3Hierarchy.ts
@@ -2373,6 +2438,7 @@ src/
     flows.ts
     runs.ts
     runActions.ts
+    customActions.ts
     FlowDO.ts
     RunDO.ts
 
@@ -2404,6 +2470,18 @@ migrations/                      # D1 迁移（仓库根目录）
 - 部署前运行 `pnpm db:migrate:remote`；DO 使用 `exports.FlowDO.storage = "sqlite"`。
 - R2 桶需预先创建：`wrangler r2 bucket create flow-assets`
   （本项目已创建，绑定名 `FLOW_ASSETS`）。
+
+### 15.4 本地调试 R2 动作
+
+有两条路径，按是否需要真实 R2 选择：
+
+1. **体验版 `/playground`（无需登录）**：`r2.*` 现在在 Demo 模式也可用，使用内存 mock（`demoR2Store`），key 规则与 Cloud 一致，文件以 `FileRef.dataUrl` 呈现。适合调试动作配置、模板变量、输出结构与 RunPanel 文件展示；刷新页面后 mock 数据清空。
+2. **标准版 `/flow/:id`（真实 R2）**：本地 `astro dev` 通过 Miniflare 提供真实绑定。
+   - 启动登录 worker（默认 `http://localhost:4321`），在 `http://localhost:4322/` 登录；未登录访问 `/flow/:id` 会 302 到 `/auth/login`。
+   - D1 首次需 `pnpm db:migrate:local`。
+   - 本地 R2 对象持久化在 `../.ebichu-state/v3/r2/flow-assets`。
+   - 公共域名不会提供本地对象；RunPanel 的预览/下载走 `GET /api/runs/assets?key=flows/<flowId>/...` 鉴权代理。
+   - `r2.putObject` 后可在运行时变量里查看 `FileRef`，或直接访问代理 URL 验证文件内容。
 
 ## 16. 里程碑
 

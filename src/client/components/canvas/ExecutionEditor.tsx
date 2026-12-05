@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import {
   DropdownMenu,
@@ -13,6 +14,9 @@ import {
   type ActionDefinition,
   type ActionField,
 } from '@/common/actions';
+import { getFlowRepository } from '@/client/persistence';
+import { useEditorSelector } from '@/client/stores';
+import { formatBytes, type FileRef } from '@/common/model';
 import type {
   ActionStep,
   FlowNode,
@@ -71,6 +75,96 @@ function defaultWait(): WaitSpec {
     events: [{ name: 'CONTINUE', label: '继续' }],
     timeoutMs: 60_000,
   };
+}
+
+function R2KeyInput({
+  field,
+  value,
+  onChange,
+}: {
+  field: ActionField;
+  value: unknown;
+  onChange: (value: unknown) => void;
+}) {
+  const cloud = getFlowRepository().mode === 'cloud';
+  const flowId = useEditorSelector((snapshot) => snapshot.context.doc.id);
+  const [files, setFiles] = useState<FileRef[] | null>(null);
+  const [status, setStatus] = useState<'idle' | 'loading' | 'error' | 'ready'>(
+    'idle',
+  );
+  const [message, setMessage] = useState<string | null>(null);
+
+  const load = async () => {
+    if (status === 'loading') return;
+    setStatus('loading');
+    setMessage(null);
+    try {
+      const response = await fetch(
+        `/api/flows/${encodeURIComponent(flowId)}/assets`,
+      );
+      if (!response.ok) {
+        setFiles([]);
+        setStatus('error');
+        setMessage('读取流程文件失败，可手动填写 key');
+        return;
+      }
+      const body = (await response.json()) as { files?: FileRef[] };
+      const list = body.files ?? [];
+      setFiles(list);
+      setStatus('ready');
+      if (list.length === 0) setMessage('该流程还没有写入文件');
+    } catch (error) {
+      setFiles([]);
+      setStatus('error');
+      setMessage(error instanceof Error ? error.message : '读取流程文件失败');
+    }
+  };
+
+  return (
+    <div className="flex items-center gap-1">
+      <input
+        className={smallFieldClass}
+        aria-label={field.label}
+        placeholder={field.placeholder}
+        value={String(value ?? '')}
+        onChange={(event) => onChange(event.target.value)}
+      />
+      {cloud && (
+        <DropdownMenu>
+          <DropdownMenuTrigger
+            type="button"
+            aria-label="浏览流程文件"
+            title="浏览流程文件"
+            className="shrink-0 rounded border border-border bg-background px-1.5 py-1 text-[10px] text-muted-foreground hover:bg-muted hover:text-foreground"
+            onClick={() => void load()}
+          >
+            浏览
+          </DropdownMenuTrigger>
+          <DropdownMenuContent className="max-h-64 w-64 overflow-y-auto">
+            {status === 'loading' && (
+              <div className="px-2 py-1 text-[10px] text-muted-foreground">
+                读取中…
+              </div>
+            )}
+            {message && (
+              <div className="px-2 py-1 text-[10px] text-muted-foreground">
+                {message}
+              </div>
+            )}
+            {files?.map((file) => (
+              <DropdownMenuItem
+                key={file.key ?? file.url ?? file.filename}
+                onClick={() => onChange(file.key ?? '')}
+              >
+                <span className="min-w-0 truncate font-mono">{file.filename}</span>
+                <DropdownMenuShortcut>{formatBytes(file.size)}</DropdownMenuShortcut>
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
+    </div>
+  );
 }
 
 function ActionFieldInput({
@@ -233,6 +327,12 @@ function ActionFieldInput({
     );
   }
 
+  if (field.type === 'r2-key') {
+    return (
+      <R2KeyInput field={field} value={value} onChange={onChange} />
+    );
+  }
+
   return (
     <input
       className={smallFieldClass}
@@ -378,6 +478,21 @@ function InstantSteps({
               }
             />
             <input
+              aria-label="取值表达式"
+              className={`${smallFieldClass} font-mono`}
+              placeholder="取值 JSONata（可选），如 {{ vars.abc.efg }}"
+              value={step.valueFrom ?? ''}
+              onChange={(event) =>
+                onChange(
+                  steps.map((item) =>
+                    item.id === step.id
+                      ? { ...item, valueFrom: event.target.value || undefined }
+                      : item,
+                  ),
+                )
+              }
+            />
+            <input
               aria-label="步骤条件"
               className={`${smallFieldClass} font-mono`}
               placeholder="执行条件（可选），例如 vars.ready"
@@ -392,7 +507,11 @@ function InstantSteps({
                 )
               }
             />
-            {step.type === 'data.template' ? (
+            {step.valueFrom?.trim() ? (
+              <p className="text-[10px] text-muted-foreground">
+                已设置取值表达式，写入值/模板将被忽略。
+              </p>
+            ) : step.type === 'data.template' ? (
               <textarea
                 aria-label="模板"
                 className={`${smallFieldClass} font-mono`}
@@ -454,13 +573,16 @@ function InvokeEditor({
 }) {
   const step = execution.invoke;
   const definition = defaultActionRegistry.get(step.type);
+  const editorMode = getFlowRepository().mode;
   const options = listActions(defaultActionRegistry).filter(
-    (item) => item.availability !== 'cloud' && !item.sync,
+    (item) =>
+      !item.sync &&
+      (item.availability === 'both' || item.availability === editorMode),
   );
   const currentUnavailable =
     definition && !options.some((item) => item.type === definition.type);
   const validation = validateActionStep(step, {
-    mode: 'demo',
+    mode: editorMode,
     requireAsync: true,
   });
 
@@ -528,6 +650,30 @@ function InvokeEditor({
             })
           }
         />
+      </div>
+
+      <div>
+        <div className={labelClass}>取值表达式（可选）</div>
+        <input
+          className={`${smallFieldClass} font-mono`}
+          aria-label="取值表达式"
+          placeholder="output.file 或 {{ vars.response.body }}"
+          value={step.valueFrom ?? ''}
+          onChange={(event) =>
+            onChange({
+              ...execution,
+              invoke: {
+                ...step,
+                valueFrom: event.target.value || undefined,
+              },
+            })
+          }
+        />
+        <p className="mt-0.5 text-[10px] text-muted-foreground">
+          留空写入完整输出；可用 JSONata 选取嵌套数据，如 output.file 或
+          {' '}
+          {'{{ vars.abc.efg }}'}。
+        </p>
       </div>
 
       <div className="flex items-center justify-between">

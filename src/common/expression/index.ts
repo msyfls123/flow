@@ -19,6 +19,8 @@ export interface ExpressionScope {
   vars: Record<string, unknown>;
   meta: Record<string, unknown>;
   event?: Record<string, unknown>;
+  /** Available when evaluating an invoke step's `valueFrom`. */
+  output?: unknown;
 }
 
 export class ExpressionError extends Error {
@@ -348,7 +350,7 @@ class Parser {
         }
         return { kind: 'call', name: token.value, args };
       }
-      if (!['vars', 'meta', 'event'].includes(token.value)) {
+      if (!['vars', 'meta', 'event', 'output'].includes(token.value)) {
         throw new ExpressionError(`未知变量 "${token.value}"`, token.position);
       }
       return { kind: 'path', root: token.value, segments: this.parseSegments() };
@@ -480,6 +482,7 @@ function evaluateNode(node: AstNode, scope: ExpressionScope): unknown {
       if (node.root === 'vars') value = scope.vars;
       else if (node.root === 'meta') value = scope.meta;
       else if (node.root === 'event') value = scope.event;
+      else if (node.root === 'output') value = scope.output;
       else throw new ExpressionError(`未知变量 "${node.root}"`);
 
       for (const segment of node.segments) {
@@ -581,6 +584,16 @@ export function validateExpression(source: string): ExpressionValidation {
       message: error instanceof Error ? error.message : '表达式无法解析',
     };
   }
+}
+
+/**
+ * Accepts both raw expressions (`vars.x`) and template-wrapped ones
+ * (`{{ vars.x }}`) used across the action editor.
+ */
+export function normalizeExpression(source: string): string {
+  const trimmed = source.trim();
+  const wrapped = /^\{\{\s*([\s\S]+?)\s*\}\}$/.exec(trimmed);
+  return wrapped ? (wrapped[1] ?? '').trim() : trimmed;
 }
 
 function parsePath(path: string): Array<string | number> {

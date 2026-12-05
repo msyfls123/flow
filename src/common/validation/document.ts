@@ -11,7 +11,7 @@ import {
   validateActionStep,
   type ActionRegistry,
 } from '@/common/actions';
-import { validateExpression } from '@/common/expression';
+import { normalizeExpression, validateExpression } from '@/common/expression';
 import {
   analyzeForkJoins,
   type ForkJoinAnalysis,
@@ -551,6 +551,19 @@ function checkActions(
           });
         }
       }
+      if (step.valueFrom?.trim()) {
+        const expression = validateExpression(
+          normalizeExpression(step.valueFrom),
+        );
+        if (!expression.ok) {
+          diagnostics.push({
+            code: 'E_EXPRESSION_INVALID',
+            severity: 'error',
+            message: `节点 "${node.id}" 的步骤 "${step.id}" 取值表达式无效：${expression.message}`,
+            nodeId: node.id,
+          });
+        }
+      }
     }
 
     if (execution.kind === 'invoke') {
@@ -574,6 +587,19 @@ function checkActions(
             code: 'E_EXPRESSION_INVALID',
             severity: 'error',
             message: `节点 "${node.id}" 的 invoke 条件无效：${expression.message}`,
+            nodeId: node.id,
+          });
+        }
+      }
+      if (execution.invoke.valueFrom?.trim()) {
+        const expression = validateExpression(
+          normalizeExpression(execution.invoke.valueFrom),
+        );
+        if (!expression.ok) {
+          diagnostics.push({
+            code: 'E_EXPRESSION_INVALID',
+            severity: 'error',
+            message: `节点 "${node.id}" 的 invoke 取值表达式无效：${expression.message}`,
             nodeId: node.id,
           });
         }

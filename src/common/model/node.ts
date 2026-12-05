@@ -27,7 +27,14 @@ export interface ActionStep {
   id: string;
   type: ActionType;
   config: Record<string, unknown>;
+  /** Destination path in `vars` for the written value. */
   assignTo?: string;
+  /**
+   * Optional JSONata expression selecting the value to write. Invoke scope adds
+   * `output` (the action result); instant steps only see `vars` / `meta`.
+   * Empty means the whole action output (`invoke`) or `config.value` (`data.set`).
+   */
+  valueFrom?: string;
   when?: string;
 }
 

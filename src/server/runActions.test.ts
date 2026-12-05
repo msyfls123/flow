@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
+import { builtinActions } from '@/common/actions';
 import {
+  CLOUD_PASSTHROUGH_ACTIONS,
+  cloudActionTypes,
+  createCloudActionRegistry,
   describeEmailError,
   isPrivateHost,
   matchesAllowedHost,
@@ -82,5 +86,54 @@ describe('http request guards', () => {
     expect(matchesAllowedHost('example.com', '*.example.com')).toBe(true);
     expect(matchesAllowedHost('evil-example.com', '*.example.com')).toBe(false);
     expect(matchesAllowedHost('other.test', 'api.example.com')).toBe(false);
+  });
+});
+
+describe('cloud action coverage', () => {
+  it('maps every built-in action exactly once', () => {
+    const builtinTypes = new Set(
+      builtinActions.map((definition) => definition.type),
+    );
+    for (const definition of builtinActions) {
+      const covered =
+        cloudActionTypes.includes(definition.type) ||
+        definition.sync ||
+        CLOUD_PASSTHROUGH_ACTIONS.has(definition.type);
+      expect(covered, definition.type).toBe(true);
+    }
+    for (const type of cloudActionTypes) {
+      expect(builtinTypes.has(type), type).toBe(true);
+    }
+  });
+});
+
+describe('ai.classify cloud implementation', () => {
+  const meta = { runId: 'run', flowId: 'flow', nodeId: 'node' };
+  const context = {
+    config: { input: 'great product', labels: ['positive', 'negative'] },
+    vars: {},
+    meta: { ...meta, stepId: 'step' },
+    signal: new AbortController().signal,
+  };
+
+  it('parses a label from the model response', async () => {
+    const env = {
+      AI: {
+        run: async () => '```json\n{"label":"positive","score":0.93}\n```',
+      },
+    } as unknown as Env;
+    const registry = createCloudActionRegistry(env, meta);
+    const result = await registry
+      .get('ai.classify')!
+      .execute(context as never);
+    expect(result.value).toMatchObject({ label: 'positive', score: 0.93 });
+  });
+
+  it('falls back to the demo implementation without AI', async () => {
+    const registry = createCloudActionRegistry({} as Env, meta);
+    const result = await registry
+      .get('ai.classify')!
+      .execute(context as never);
+    expect(result.value).toMatchObject({ label: 'positive' });
   });
 });
