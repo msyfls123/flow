@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import {
   DropdownMenu,
@@ -16,6 +16,12 @@ import {
 } from '@/common/actions';
 import { getFlowRepository } from '@/client/persistence';
 import { useEditorSelector } from '@/client/stores';
+import {
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+} from '@/client/components/ui/tabs';
 import { AssignmentFields } from './AssignmentFields';
 import { VarsInput } from './VarsInput';
 import { formatBytes, type FileRef } from '@/common/model';
@@ -349,6 +355,14 @@ function ActionFieldInput({
   );
 }
 
+function hasFieldValue(value: unknown): boolean {
+  if (value === undefined || value === null) return false;
+  if (typeof value === 'string') return value.trim() !== '';
+  if (Array.isArray(value)) return value.length > 0;
+  if (typeof value === 'object') return Object.keys(value).length > 0;
+  return true;
+}
+
 function ActionConfigForm({
   definition,
   config,
@@ -358,6 +372,61 @@ function ActionConfigForm({
   config: Record<string, unknown>;
   onChange: (config: Record<string, unknown>) => void;
 }) {
+  const firstGrouped = definition.fields.findIndex((field) => field.group);
+  const groups: Array<{ id: string; label: string; fields: ActionField[] }> = [];
+  for (const field of definition.fields) {
+    if (!field.group) continue;
+    let group = groups.find((item) => item.id === field.group);
+    if (!group) {
+      group = {
+        id: field.group,
+        label: field.groupLabel ?? field.group,
+        fields: [],
+      };
+      groups.push(group);
+    }
+    group.fields.push(field);
+  }
+
+  const [activeGroup, setActiveGroup] = useState<string | null>(() => {
+    const match = groups.find((group) =>
+      group.fields.some((field) => hasFieldValue(config[field.key])),
+    );
+    return match?.id ?? groups[0]?.id ?? null;
+  });
+
+  // Keep the selected tab in sync when a different node with the same action
+  // type is selected (the component stays mounted).
+  useEffect(() => {
+    if (!activeGroup) return;
+    const current = groups.find((group) => group.id === activeGroup);
+    if (current?.fields.some((field) => hasFieldValue(config[field.key]))) {
+      return;
+    }
+    const match = groups.find((group) =>
+      group.fields.some((field) => hasFieldValue(config[field.key])),
+    );
+    if (match) setActiveGroup(match.id);
+  }, [activeGroup, config]);
+
+  const renderField = (field: ActionField) => (
+    <div key={field.key}>
+      {field.type !== 'boolean' && (
+        <div className="text-[10px] text-muted-foreground">
+          {field.label}
+          {field.description && (
+            <span className="ml-1 opacity-70">· {field.description}</span>
+          )}
+        </div>
+      )}
+      <ActionFieldInput
+        field={field}
+        value={config[field.key]}
+        onChange={(value) => onChange({ ...config, [field.key]: value })}
+      />
+    </div>
+  );
+
   if (definition.fields.length === 0) {
     return (
       <p className="text-[10px] text-muted-foreground">
@@ -366,27 +435,66 @@ function ActionConfigForm({
     );
   }
 
+  if (groups.length === 0) {
+    return (
+      <div className="space-y-1.5">
+        {definition.fields.map(renderField)}
+      </div>
+    );
+  }
+
+  const before =
+    firstGrouped < 0
+      ? definition.fields.filter((field) => !field.group)
+      : definition.fields
+          .slice(0, firstGrouped)
+          .filter((field) => !field.group);
+  const after =
+    firstGrouped < 0
+      ? []
+      : definition.fields.slice(firstGrouped).filter((field) => !field.group);
+
+  const switchGroup = (next: string) => {
+    setActiveGroup(next);
+    let changed = false;
+    const updated = { ...config };
+    for (const group of groups) {
+      if (group.id === next) continue;
+      for (const field of group.fields) {
+        if (hasFieldValue(updated[field.key])) {
+          updated[field.key] = undefined;
+          changed = true;
+        }
+      }
+    }
+    if (changed) onChange(updated);
+  };
+
   return (
     <div className="space-y-1.5">
-      {definition.fields.map((field) => (
-        <div key={field.key}>
-          {field.type !== 'boolean' && (
-            <div className="text-[10px] text-muted-foreground">
-              {field.label}
-              {field.description && (
-                <span className="ml-1 opacity-70">· {field.description}</span>
-              )}
+      {before.map(renderField)}
+      <Tabs
+        value={activeGroup ?? groups[0].id}
+        onValueChange={(value) => {
+          if (value !== null) switchGroup(String(value));
+        }}
+      >
+        <TabsList>
+          {groups.map((group) => (
+            <TabsTrigger key={group.id} value={group.id}>
+              {group.label}
+            </TabsTrigger>
+          ))}
+        </TabsList>
+        {groups.map((group) => (
+          <TabsContent key={group.id} value={group.id}>
+            <div className="space-y-1.5">
+              {group.fields.map(renderField)}
             </div>
-          )}
-          <ActionFieldInput
-            field={field}
-            value={config[field.key]}
-            onChange={(value) =>
-              onChange({ ...config, [field.key]: value })
-            }
-          />
-        </div>
-      ))}
+          </TabsContent>
+        ))}
+      </Tabs>
+      {after.map(renderField)}
     </div>
   );
 }
@@ -626,6 +734,7 @@ function InvokeEditor({
 
       {definition && (
         <ActionConfigForm
+          key={definition.type}
           definition={definition}
           config={(step.config ?? {}) as Record<string, unknown>}
           onChange={(config) =>

@@ -30,6 +30,10 @@ export interface ActionField {
   description?: string;
   options?: Array<{ value: string; label: string }>;
   defaultValue?: unknown;
+  /** Groups mutually exclusive inputs into a tab (e.g. text vs html). */
+  group?: string;
+  /** Tab label for the group. */
+  groupLabel?: string;
 }
 
 export interface ActionMeta {

@@ -455,7 +455,7 @@ function buildTaskState(
       doc,
       node.id,
       'out',
-      execution.invoke.assignTo,
+      execution.invoke.assignTo ?? node.id,
       overrides,
       execution.invoke.valueFrom,
     );

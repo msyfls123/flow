@@ -12,6 +12,7 @@ import { useEditorActorRef, useEditorSelector } from '@/client/stores';
 import { ExecutionEditor } from './ExecutionEditor';
 import { ExpressionEditor } from './ExpressionEditor';
 import { FlowMetaPanel } from './FlowMetaPanel';
+import { NodeOutputSection } from './NodeOutput';
 import { VariablesPanel } from './VariablesPanel';
 
 const fieldClass =
@@ -221,6 +222,8 @@ function NodeInspector({ node }: { node: FlowNode }) {
           )}
         </div>
       )}
+
+      <NodeOutputSection node={node} />
 
       <div>
         <div className={labelClass}>端口</div>

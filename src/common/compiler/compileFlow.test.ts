@@ -515,6 +515,46 @@ describe('compileFlow', () => {
     expect(snapshot.context.vars.name).toBe('Ada');
   });
 
+  it('writes invoke output to vars.<nodeId> by default', async () => {
+    const doc = documentWith(
+      [
+        makeNode('start', 'start'),
+        makeNode('task', 'task', {
+          execution: {
+            kind: 'invoke',
+            invoke: { id: 'run', type: 'ai.complete', config: { prompt: 'x' } },
+          },
+        }),
+        makeNode('end', 'end', {
+          execution: { kind: 'final', outcome: 'success' },
+        }),
+      ],
+      [makeEdge('e1', 'start', 'task'), makeEdge('e2', 'task', 'end')],
+    );
+
+    const result = compileFlow(doc);
+    expect(result.ok).toBe(true);
+    const actor = createActor(result.machine!);
+    const terminal = new Promise<{
+      status: string;
+      context: { vars: Record<string, unknown> };
+    }>((resolve) => {
+      const subscription = actor.subscribe((snapshot) => {
+        if (snapshot.status !== 'active') {
+          subscription.unsubscribe();
+          resolve(snapshot as never);
+        }
+      });
+    });
+    actor.start();
+
+    const snapshot = await terminal;
+    expect(snapshot.context.vars.task).toMatchObject({
+      text: expect.any(String),
+      model: 'demo-model',
+    });
+  });
+
   it('invoke valueFrom writes only the selected output field', async () => {
     const doc = documentWith(
       [

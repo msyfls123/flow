@@ -800,6 +800,7 @@ const points = tree<LayoutNode>()
 - 运行面板提供「运行变量」覆盖区：启动前可改本次运行的初始值，`compileFlow` 的 `initialVars` 会覆盖声明变量的默认值。`file` 类型变量提供文件选择器：云端上传到 `POST /api/flows/:id/assets`（存入 `flows/<flowId>/assets/`），Demo 模式读取为 data URL。
 - 所有变量/表达式输入统一使用 `VarsInput`（`src/client/components/canvas/VarsInput.tsx`）：输入框右侧 Popover 列出声明变量、节点输出与常用 JSONata 语法（表达式模式可插入；模板模式作为参考），并提供 JSONata 文档链接。
 - 「输出写入 vars」与「取值表达式」并排在一个 grid 中，复用于 `instant` 步骤与 `invoke` 动作（`AssignmentFields`）；前者为 key 模式（插入变量 key），后者为 expression 模式（插入 `vars.x`）。
+- 选中节点时 Inspector 提供「输出结构」Accordion（`NodeOutputSection`）：invoke 按动作类型展示大致字段（有运行时值则展示真实结构），instant / wait 展示写入路径与事件载荷。
 - 任务节点的 Inspector 提供「写入变量」：`instant` 节点可增删 `data.set` / `data.template` 步骤并配置 `assignTo` 与可选的 JSONata `valueFrom`；`invoke` 节点可配置输出写入路径 `assignTo` 与可选的 `valueFrom`（可访问 `output` / `vars` / `meta`）。
 - ExpressionEditor 的「变量」按钮打开同一变量面板浮层；点击条目会把 `vars.key` 或 `vars["node-id"]` 插入到光标处。
 - 带连字符的键统一使用括号字符串写法，避免 `-` 被解析成减号。
@@ -1446,11 +1447,12 @@ type TemplateValue =
 - 需要返回非字符串时使用 `{ "$expr": "vars.items[0]" }`。
 - 模板在动作执行前解析；解析失败按动作失败处理。
 - 配置中的 `secretRef` 只保存名称，运行时从 `env` / Secrets 注入。
+- `ActionField.group` / `groupLabel` 可把互斥输入归入 Tabs；切换 tab 会清空其他组的字段值。已用于 `email.send`（纯文本 / HTML）、`r2.getObject`（对象 Key / 从变量读取）、`r2.putObject`（文件变量 / 文件内容）。
 
 ### 10.4 同步与异步
 
 - `instant` 的 `steps` 全部是同步动作（`data.*`），编译为 entry actions。
-- `invoke` 只允许一个异步动作；`steps` 先执行。
+- `invoke` 只允许一个异步动作；`steps` 先执行。未配置 `assignTo` 时输出默认写入 `vars.<nodeId>`。
 - 异步动作的超时默认 30s（AI 可配置 120s），由 `AbortSignal` 控制。
 - 动作返回值超过 256KB 时，必须写入 R2 并在 context 中只保留引用。
 
