@@ -16,6 +16,7 @@ export function AssignmentFields({
   valueLabel = '取值表达式（可选）',
   valuePlaceholder = 'output.file 或 {{ vars.abc.efg }}',
   valueHint,
+  showValueFrom = true,
 }: {
   assignTo: string;
   valueFrom: string;
@@ -26,9 +27,10 @@ export function AssignmentFields({
   valueLabel?: string;
   valuePlaceholder?: string;
   valueHint?: string;
+  showValueFrom?: boolean;
 }) {
   return (
-    <div className="grid grid-cols-2 gap-2">
+    <div className={showValueFrom ? 'grid grid-cols-2 gap-2' : 'space-y-2'}>
       <div>
         <div className={labelClass}>{assignLabel}</div>
         <VarsInput
@@ -39,17 +41,19 @@ export function AssignmentFields({
           ariaLabel={assignLabel}
         />
       </div>
-      <div>
-        <div className={labelClass}>{valueLabel}</div>
-        <VarsInput
-          mode="expression"
-          value={valueFrom}
-          onChange={onValueFromChange}
-          placeholder={valuePlaceholder}
-          ariaLabel={valueLabel}
-        />
-      </div>
-      {valueHint && (
+      {showValueFrom && (
+        <div>
+          <div className={labelClass}>{valueLabel}</div>
+          <VarsInput
+            mode="expression"
+            value={valueFrom}
+            onChange={onValueFromChange}
+            placeholder={valuePlaceholder}
+            ariaLabel={valueLabel}
+          />
+        </div>
+      )}
+      {valueHint && showValueFrom && (
         <p className="col-span-2 text-[10px] text-muted-foreground">{valueHint}</p>
       )}
     </div>

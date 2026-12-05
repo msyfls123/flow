@@ -580,7 +580,7 @@ function InstantSteps({
               valueFrom={step.valueFrom ?? ''}
               assignLabel="写入路径"
               assignPlaceholder={`默认 vars.${step.id}`}
-              valuePlaceholder="取值 JSONata（可选）"
+              showValueFrom={false}
               onAssignToChange={(next) =>
                 onChange(
                   steps.map((item) =>
@@ -590,15 +590,7 @@ function InstantSteps({
                   ),
                 )
               }
-              onValueFromChange={(next) =>
-                onChange(
-                  steps.map((item) =>
-                    item.id === step.id
-                      ? { ...item, valueFrom: next || undefined }
-                      : item,
-                  ),
-                )
-              }
+              onValueFromChange={() => undefined}
             />
             <div>
               <div className={labelClass}>执行条件（可选）</div>
@@ -618,56 +610,67 @@ function InstantSteps({
                 }
               />
             </div>
-            {step.valueFrom?.trim() ? (
-              <p className="text-[10px] text-muted-foreground">
-                已设置取值表达式，写入值/模板将被忽略。
-              </p>
-            ) : step.type === 'data.template' ? (
-              <VarsInput
-                mode="template"
-                multiline
-                rows={2}
-                ariaLabel="模板"
-                placeholder="例如 {{ vars.topic }}"
-                value={String(step.config?.template ?? '')}
-                onChange={(next) =>
-                  onChange(
-                    steps.map((item) =>
-                      item.id === step.id
-                        ? {
-                            ...item,
-                            config: {
-                              ...item.config,
-                              template: next,
-                            },
-                          }
-                        : item,
-                    ),
-                  )
-                }
-              />
+            {step.type === 'data.template' ? (
+              <div>
+                <div className={labelClass}>模板内容</div>
+                <VarsInput
+                  mode="template"
+                  multiline
+                  rows={2}
+                  ariaLabel="模板内容"
+                  placeholder="例如 发送到 {{ vars.getRes.url }}"
+                  value={String(step.config?.template ?? '')}
+                  onChange={(next) =>
+                    onChange(
+                      steps.map((item) =>
+                        item.id === step.id
+                          ? {
+                              ...item,
+                              config: {
+                                ...item.config,
+                                template: next,
+                              },
+                            }
+                          : item,
+                      ),
+                    )
+                  }
+                />
+                <p className="mt-0.5 text-[10px] text-muted-foreground">
+                  <sup>*</sup> 支持任意文本输入，可用{' '}
+                  <code className="font-mono">{'{{ vars.x }}'}</code> 插值。
+                </p>
+              </div>
             ) : step.type === 'data.set' ? (
-              <input
-                aria-label="写入值"
-                className={`${smallFieldClass} font-mono`}
-                placeholder="JSON 或文本"
-                value={literalText(step.config?.value)}
-                onChange={(event) =>
-                  onChange(
-                    steps.map((item) =>
-                      item.id === step.id
-                        ? {
-                            ...item,
-                            config: {
-                              ...item.config,
-                              value: parseLiteral(event.target.value),
-                            },
-                          }
-                        : item,
-                    ),
-                  )
-                }
-              />
+              <div>
+                <div className={labelClass}>写入值</div>
+                <VarsInput
+                  mode="template"
+                  ariaLabel="写入值"
+                  placeholder="JSON、文本或 {{ vars.abc.efg }}"
+                  value={literalText(step.config?.value)}
+                  onChange={(next) =>
+                    onChange(
+                      steps.map((item) =>
+                        item.id === step.id
+                          ? {
+                              ...item,
+                              config: {
+                                ...item.config,
+                                value: parseLiteral(next),
+                              },
+                            }
+                          : item,
+                      ),
+                    )
+                  }
+                />
+                <p className="mt-0.5 text-[10px] text-muted-foreground">
+                  <sup>*</sup> 支持 JSON / 纯文本，以及{' '}
+                  <code className="font-mono">{'{{ vars.x }}'}</code>{' '}
+                  形式的 JSONata 表达式（保留类型）。
+                </p>
+              </div>
             ) : null}
           </div>
         ))}

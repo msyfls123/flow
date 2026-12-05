@@ -379,7 +379,8 @@ export interface ActionStep {
   /**
    * 可选 JSONata，选取要写入的值。invoke 额外提供 `output`
    * （动作返回值）；instant 只有 `vars` / `meta`。
-   * 留空时 invoke 写完整输出，data.set 写 config.value。
+ * 仅用于 invoke 动作：留空时写入完整输出，填写后按其求值结果写入。
+ * instant 步骤（data.set / data.template）不使用该字段。
    */
   valueFrom?: string;
   /** JSONata 布尔表达式；false 时跳过该步骤 */
@@ -802,7 +803,7 @@ const points = tree<LayoutNode>()
 - 所有变量/表达式输入统一使用 `VarsInput`（`src/client/components/canvas/VarsInput.tsx`）：输入框右侧 Popover 列出声明变量、节点输出与常用 JSONata 语法（表达式模式可插入；模板模式作为参考），并提供 JSONata 文档链接。
 - 「输出写入 vars」与「取值表达式」并排在一个 grid 中，复用于 `instant` 步骤与 `invoke` 动作（`AssignmentFields`）；前者为 key 模式（插入变量 key），后者为 expression 模式（插入 `vars.x`）。
 - 选中节点时 Inspector 提供「输出结构」Accordion（`NodeOutputSection`）：invoke 按动作类型展示大致字段（有运行时值则展示真实结构），instant / wait 展示写入路径与事件载荷。
-- 任务节点的 Inspector 提供「写入变量」：`instant` 节点可增删 `data.set` / `data.template` 步骤并配置 `assignTo` 与可选的 JSONata `valueFrom`；`invoke` 节点可配置输出写入路径 `assignTo` 与可选的 `valueFrom`（可访问 `output` / `vars` / `meta`）。
+- 任务节点的 Inspector 提供「写入变量」：`instant` 节点可增删 `data.set` / `data.template` 步骤并配置 `assignTo`；`data.set` 的写入值支持 JSON / 纯文本 / `{{ vars.x }}` JSONata（保留类型），`data.template` 支持任意文本并用 `{{ vars.x }}` 插值。`invoke` 节点可配置输出写入路径 `assignTo` 与可选的 `valueFrom`（可访问 `output` / `vars` / `meta`）。
 - ExpressionEditor 的「变量」按钮打开同一变量面板浮层；点击条目会把 `vars.key` 或 `vars["node-id"]` 插入到光标处。
 - 带连字符的键统一使用括号字符串写法，避免 `-` 被解析成减号。
 
@@ -1418,8 +1419,8 @@ export type ActionRegistry = Map<string, ActionDefinition>;
 | `r2.getObject` | storage | both（cloud 真实 / demo 内存 mock） | `{ key, filename, mime, size, url, file, body? }` | 按 key 或文件变量读取；文本类型额外返回 `body`，二进制返回 `file` 引用 |
 | `email.send` | email | cloud / demo(mock) | `{ ok, to, from, messageId }` | 支持 HTML 正文；`images` 把名称映射为 R2 文件并以 `{{ images.name }}` 插入 |
 | `http.request` | http | cloud(real) / demo(mock) | `{ status, headers, body }` / `{ status, headers, file }` | Cloud 发真实请求：可配 headers/body、超时；文本 1MB；`responseType=file`/二进制返回内联 `FileRef`（不自动写 R2） |
-| `data.set` | data | both | 写入的值 | 字面量或 JSONata |
-| `data.template` | data | both | 渲染后的字符串/对象 | 字符串模板 |
+| `data.set` | data | both | 写入的值 | 字面量、纯文本，或 `{{ vars.x }}` JSONata（保留类型） |
+| `data.template` | data | both | 渲染后的字符串 | 任意文本，`{{ vars.x }}` 插值为字符串 |
 | `data.validate` | data | both | `{ valid, errors }` | 使用 Zod schema 校验上下文 |
 
 人工审批不是普通 action，而是 `wait.kind = 'human'`；这样它天然映射为 XState 的等待状态，而不是阻塞一个 Promise。
@@ -1453,6 +1454,7 @@ type TemplateValue =
 ### 10.4 同步与异步
 
 - `instant` 的 `steps` 全部是同步动作（`data.*`），编译为 entry actions。
+- `instant` 步骤不使用 `valueFrom`：`data.set` 的值支持 JSON / 纯文本 / `{{ expr }}`（按 JSONata 求值并保留类型）；`data.template` 支持任意文本并以字符串方式插值。
 - `invoke` 只允许一个异步动作；`steps` 先执行。未配置 `assignTo` 时输出默认写入 `vars.<nodeId>`。
 - 异步动作的超时默认 30s（AI 可配置 120s），由 `AbortSignal` 控制。
 - 动作返回值超过 256KB 时，必须写入 R2 并在 context 中只保留引用。

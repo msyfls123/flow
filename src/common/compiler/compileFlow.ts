@@ -235,6 +235,21 @@ function firstTarget(
   );
 }
 
+function resolveDataSetValue(
+  value: unknown,
+  vars: Record<string, unknown>,
+  meta: Record<string, unknown>,
+): unknown {
+  if (typeof value !== 'string') return value;
+  const wrapped = /^\{\{\s*([\s\S]+?)\s*\}\}$/.exec(value.trim());
+  if (!wrapped) return value;
+  try {
+    return evaluateExpression(wrapped[1] ?? '', { vars, meta });
+  } catch {
+    return value;
+  }
+}
+
 function instantEntry(
   steps: FlowNode['data']['execution'],
 ): TransitionFunction | undefined {
@@ -254,19 +269,12 @@ function instantEntry(
       }
 
       const path = step.assignTo ?? step.id;
-      if (step.valueFrom?.trim()) {
-        // Select nested data from vars/meta instead of writing a literal or the
-        // whole action output.
+      if (step.type === 'data.set') {
         vars = setPath(
           vars,
           path,
-          evaluateExpression(normalizeExpression(step.valueFrom), { vars, meta }),
+          resolveDataSetValue(step.config?.value, vars, meta),
         );
-        continue;
-      }
-
-      if (step.type === 'data.set') {
-        vars = setPath(vars, path, step.config?.value);
       } else if (step.type === 'data.template') {
         vars = setPath(
           vars,

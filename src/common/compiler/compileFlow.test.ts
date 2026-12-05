@@ -480,7 +480,7 @@ describe('compileFlow', () => {
     expect(snapshot.context.meta.errorNodeId).toBe('task');
   });
 
-  it('data.set valueFrom selects nested vars data', () => {
+  it('data.set evaluates {{ vars.x }} expressions and preserves types', () => {
     const doc = documentWith(
       [
         makeNode('start', 'start'),
@@ -497,9 +497,14 @@ describe('compileFlow', () => {
               {
                 id: 'copy',
                 type: 'data.set',
-                config: {},
-                valueFrom: '{{ vars.user.profile.name }}',
+                config: { value: '{{ vars.user.profile.name }}' },
                 assignTo: 'name',
+              },
+              {
+                id: 'copyUser',
+                type: 'data.set',
+                config: { value: '{{ vars.user }}' },
+                assignTo: 'copy',
               },
             ],
           },
@@ -513,6 +518,7 @@ describe('compileFlow', () => {
 
     const snapshot = run(doc);
     expect(snapshot.context.vars.name).toBe('Ada');
+    expect(snapshot.context.vars.copy).toEqual({ profile: { name: 'Ada' } });
   });
 
   it('writes invoke output to vars.<nodeId> by default', async () => {
@@ -553,6 +559,42 @@ describe('compileFlow', () => {
       text: expect.any(String),
       model: 'demo-model',
     });
+  });
+
+  it('ignores valueFrom on data.template steps', () => {
+    const doc = documentWith(
+      [
+        makeNode('start', 'start'),
+        makeNode('task', 'task', {
+          execution: {
+            kind: 'instant',
+            steps: [
+              {
+                id: 'set1',
+                type: 'data.set',
+                config: { value: 'https://example.com' },
+                assignTo: 'url',
+              },
+              {
+                id: 'template1',
+                type: 'data.template',
+                config: { template: '发送到 {{ vars.url }}' },
+                // Stale/accidental valueFrom must not be parsed as JSONata.
+                valueFrom: '发送到 {{ vars.url }}',
+                assignTo: 'msg',
+              },
+            ],
+          },
+        }),
+        makeNode('end', 'end', {
+          execution: { kind: 'final', outcome: 'success' },
+        }),
+      ],
+      [makeEdge('e1', 'start', 'task'), makeEdge('e2', 'task', 'end')],
+    );
+
+    const snapshot = run(doc);
+    expect(snapshot.context.vars.msg).toBe('发送到 https://example.com');
   });
 
   it('invoke valueFrom writes only the selected output field', async () => {
