@@ -1,6 +1,6 @@
 import type { APIRoute } from 'astro';
 import { env } from 'cloudflare:workers';
-import type { RunEventInput } from '@/core/run/types';
+import type { RunEventInput } from '@/common/run/types';
 import { apiError, currentUser, json, readJson } from '@/server/http';
 import { runStub } from '@/server/runs';
 

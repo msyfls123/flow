@@ -1,6 +1,6 @@
 import type { APIRoute } from 'astro';
 import { env } from 'cloudflare:workers';
-import { sanitizeDocumentForStorage } from '@/core/model';
+import { sanitizeDocumentForStorage } from '@/common/model';
 import { listFlowIndexes } from '@/server/d1';
 import { flowStub, saveOutcomeError } from '@/server/flows';
 import {

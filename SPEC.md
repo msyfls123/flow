@@ -115,12 +115,12 @@ flowchart TB
 
 | 层 | 职责 | 关键模块 |
 | --- | --- | --- |
-| 领域层 | 文档模型、端口契约、校验、编译 | `src/core/model`、`src/core/validation`、`src/core/compiler` |
-| 编辑器层 | 画布、Inspector、快捷键、撤销重做、布局 | `src/components`、`src/containers`、`src/stores` |
-| 动作层 | 动作注册表、内置动作、配置 schema | `src/core/actions` |
-| 持久化层 | 本地 / 远端仓库适配 | `src/core/persistence` |
+| 领域层 | 文档模型、端口契约、校验、编译 | `src/common/model`、`src/common/validation`、`src/common/compiler` |
+| 编辑器层 | 画布、Inspector、快捷键、撤销重做、布局 | `src/client/components`、`src/client/containers`、`src/client/stores` |
+| 动作层 | 动作注册表、内置动作、配置 schema | `src/common/actions` |
+| 持久化层 | 本地 / 远端仓库适配 | `src/client/persistence` |
 | 运行时 | Demo Actor、RunDO、审批、事件流 | `src/runtime`、`src/server/do` |
-| 接入层 | Astro 页面、API、鉴权、D1 索引 | `src/pages`、`src/middleware.ts`、`src/server` |
+| 接入层 | Astro 页面、API、鉴权、D1 索引 | `src/pages`、`src/middleware.ts`（转发到 `src/server/middleware.ts`）、`src/server` |
 
 ### 3.3 两种运行形态
 
@@ -150,7 +150,7 @@ flowchart TB
 // wrangler.jsonc（M6 实际配置）
 {
   "name": "flow",
-  "main": "src/index.ts",
+  "main": "src/server/entry.ts",
   "compatibility_date": "2026-11-23",
   "compatibility_flags": ["global_fetch_strictly_public"],
   "assets": { "directory": "./dist", "binding": "ASSETS" },
@@ -200,7 +200,7 @@ flowchart TB
 > 未配置 `EMAIL` 绑定时 `email.send` 返回 `simulated: true`，不阻塞运行。
 > `FLOW_ASSETS` 直接复用 M5 的 R2 bucket。
 
-> **部署前提**：`astro.config.mjs` 必须设置 `output: 'server'`。默认的 `static` 输出会让 Cloudflare 适配器进入 assets-only 模式，生成 no-op worker；此时即使 `wrangler.jsonc` 配置了 Durable Object，也会因为入口文件不导出 DO 类而报错。server 模式下，`src/index.ts` 作为 `main` 时必须显式导出 DO 类。
+> **部署前提**：`astro.config.mjs` 必须设置 `output: 'server'`。默认的 `static` 输出会让 Cloudflare 适配器进入 assets-only 模式，生成 no-op worker；此时即使 `wrangler.jsonc` 配置了 Durable Object，也会因为入口文件不导出 DO 类而报错。server 模式下，`src/server/entry.ts` 作为 `main` 时必须显式导出 DO 类。
 
 环境变量（`.dev.vars` / Secrets）：
 
@@ -718,7 +718,7 @@ flowchart TB
 - 确定性：主父选择、子节点顺序均使用稳定的 `priority → edge.id → node.id` 排序，保证同一份文档得到相同布局。
 - 手动布局优先：只有用户显式点击「自动布局」或开启「新建节点后自动布局」时才重排；手动拖拽的位置始终持久化。
 - M2 先在主线程同步执行并一次性提交节点位置；M7 再迁移到 Web Worker，避免大图阻塞 UI。
-- 布局回归测试固化在 `src/core/layout/d3Hierarchy.test.ts`：逻辑节点与下游节点间距 ≥ `rankGap`、大 subflow 不撑大兄弟间距、嵌套子节点不越出父容器；由 `pnpm test`（Vitest）执行。
+- 布局回归测试固化在 `src/common/layout/d3Hierarchy.test.ts`：逻辑节点与下游节点间距 ≥ `rankGap`、大 subflow 不撑大兄弟间距、嵌套子节点不越出父容器；由 `pnpm test`（Vitest）执行。
 - 动画可关闭，遵循 `prefers-reduced-motion`。
 - 取舍：`d3.hierarchy` 擅长树形分层，速度快、依赖小；对复杂 DAG 的跨边不做正交路由，边可能交叉。若后续需要更强的层次布局或边路由，应新增独立能力，而不是替换领域模型。
 
@@ -1010,7 +1010,7 @@ export interface GateConfig {
 
 ### 8.4 表达式上下文
 
-表达式（同步 JSONata 子集，实现在 `src/core/expression`）的输入对象固定为：
+表达式（同步 JSONata 子集，实现在 `src/common/expression`）的输入对象固定为：
 
 ```ts
 {
@@ -1067,7 +1067,7 @@ v1 已支持线性分支的 fork/join（AND 等全部分支，OR 等首个分支
 5. **context 只存数据**，不存 React Flow UI 状态。
 6. **编译确定性**：同一份 `FlowDocument` 永远产生同一份 config（包括 ID 和顺序）。
 
-> 当前实现锁定 `xstate@6.0.0-beta.7` + `@xstate/react@7.0.0-beta.0`。编辑器 store 使用 v6 authoring API（`schemas`、transition function、`enq`）；编译器输出可序列化的 `MachineJSON`，运行时通过 `machineFromJSON(json, sources)` 注入 guards/actions/actors。所有 v6 API 差异收敛在 `src/core/compiler/xstate-adapter.ts` 与 `src/stores` 适配层。
+> 当前实现锁定 `xstate@6.0.0-beta.7` + `@xstate/react@7.0.0-beta.0`。编辑器 store 使用 v6 authoring API（`schemas`、transition function、`enq`）；编译器输出可序列化的 `MachineJSON`，运行时通过 `machineFromJSON(json, sources)` 注入 guards/actions/actors。所有 v6 API 差异收敛在 `src/common/compiler/xstate-adapter.ts` 与 `src/client/stores` 适配层。
 > M3 实际实现：`compileFlow()` 先用 `validateFlow()` 拦截结构错误，再构建 v6 code config（内联 transition function 完成 guard 求值与 `vars` 赋值），用 `setup({ actors }).createMachine()` 实例化，最后用 `machineToJSON()` 导出。Demo 动作通过 `createAsyncLogic` 生成 mock actor；运行面板支持运行/停止/发送事件，并展示编译诊断。
 
 `FlowDocument` 的节点字段与 XState 状态字段保持一一对应（`execution` → `entry/invoke/on/after`，`gate` → `always` + guard reference），边则通过源端口语义编译为转移。因此画布状态经 `toFlowDocument()` 序列化后即可直接用于编译；编辑器另提供「复制 XState 配置」与「下载 handlers 模板」两个导出能力。
@@ -1391,7 +1391,7 @@ export interface ActionEnv {
 export type ActionRegistry = Map<string, ActionDefinition>;
 ```
 
-- 注册表在启动时构建：`ActionRegistry`，实现在 `src/core/actions`；内置动作 + 自定义注册项合并。
+- 注册表在启动时构建：`ActionRegistry`，实现在 `src/common/actions`；内置动作 + 自定义注册项合并。
 - 每个动作同时提供 Zod `schema`（校验）和 `fields` 元数据（Inspector 表单），避免运行时依赖 `zod-to-json-schema`。
 - 未注册的 `type`、可用性不匹配、配置非法都会在编译前报 `E_ACTION_CONFIG`；未注册动作在 Demo 中同样拒绝执行。
 - Inspector 的「执行模式」支持 `instant / invoke / wait`；`invoke` 提供动作选择、配置字段、输出写入、`when` 与重试策略，`wait` 支持事件/人工/延时。
@@ -1534,7 +1534,7 @@ export interface FlowRepository {
 ```
 
 `LocalFlowRepository` 与 `RemoteFlowRepository` 实现同一接口。
-`src/core/persistence` 维护一个当前活动仓库：`/` 使用 localStorage，
+`src/client/persistence` 维护一个当前活动仓库：`/` 使用 localStorage，
 `/flow/:id` 使用 `/api/flows`；`setFlowRepository()` 在页面容器挂载前切换。
 
 ### 11.2 体验版：localStorage
@@ -1559,7 +1559,7 @@ export interface FlowRepository {
 
 #### 11.2.1 保存节流（云端）
 
-云端保存由 RxJS 调度器 `src/stores/saveScheduler.ts` 控制，避免高频编辑持续
+云端保存由 RxJS 调度器 `src/client/stores/saveScheduler.ts` 控制，避免高频编辑持续
 写 DO/D1：
 
 - 以 **30s chunk** 为单位，最多在 chunk 末尾保存一次。
@@ -1618,8 +1618,9 @@ export interface FlowUser {
   - `GET /auth/login?returnTo=...`：跳转登录 worker。
   - `GET /auth/callback`：登录 worker 写入 Cookie 后回到 `returnTo`。
   - `POST /auth/logout`：调用 `auth.logout(token)` 并清除 Cookie。
-- `src/middleware.ts` 为 `/flow/*`、`/api/flows/*`、`/api/assets`、`/api/runs`、
-  `/api/me` 注入 `locals.user`；未登录的页面请求跳转登录，API 请求返回 401。
+- `src/middleware.ts` 是 Astro 入口 shim，实际逻辑在 `src/server/middleware.ts`：
+  为 `/flow/*`、`/api/flows/*`、`/api/assets`、`/api/runs`、`/api/me` 注入
+  `locals.user`；未登录的页面请求跳转登录，API 请求返回 401。
   首页 `/` 与 `/playground` 公开：首页对匿名用户展示落地页，登录后展示流程列表。
 - 已移除 `dev@local` 自动登录。本地开发同样需要登录：
   - `astro dev` 下 `/auth/login` 默认跳转 `http://localhost:4321/login?return_to=<当前地址>`；
@@ -1630,7 +1631,7 @@ export interface FlowUser {
 - 「新建流程」是一个下拉选择：空白流程或演示模板。
 - API 层必须再次校验 ownership（FlowDO 以 `owner_id` 为准），不能只信任前端。
 - 首次登录后可提示导入 Demo 本地草稿（M7 收尾项）。
-- 在 `src/types/env.d.ts` 扩展 `App.Locals`：
+- 在 `src/common/types/env.d.ts` 扩展 `App.Locals`：
 
 ```ts
 declare namespace App {
@@ -1938,7 +1939,7 @@ CREATE TABLE IF NOT EXISTS timer (
 );
 ```
 
-对外投影类型见 `src/core/run/types.ts`：
+对外投影类型见 `src/common/run/types.ts`：
 
 ```ts
 export type ServerRunStatus =
@@ -2262,7 +2263,7 @@ sequenceDiagram
 | `xstate` | 编辑器 store、编译器/运行时；锁定 `6.0.0-beta.7` |
 | `@xstate/react` | React 绑定（编辑器、运行面板）；锁定 `7.0.0-beta.0` |
 | `d3-hierarchy` | 自动布局（`d3.hierarchy` + `d3.tree`） |
-| 内置 `src/core/expression` | 同步 JSONata 子集，供 guard 与模板求值 |
+| 内置 `src/common/expression` | 同步 JSONata 子集，供 guard 与模板求值 |
 | `zod` | 文档与动作配置校验 |
 | `zod-to-json-schema` | Inspector 表单 schema |
 | `@ebichu-cc/auth` | 标准版登录 |
@@ -2281,91 +2282,102 @@ sequenceDiagram
 
 ```text
 src/
-  pages/
-    index.astro                  # Demo 编辑器
-    app/index.astro              # 标准版工作台
-    app/flow/[id].astro          # 标准版编辑器
-    api/flows/index.ts
-    api/flows/[id].ts
-    api/flows/[id]/duplicate.ts
-    api/flows/[id]/versions.ts
-    api/flows/[id]/versions/[version]/restore.ts
-    api/flows/[id]/assets.ts
-    api/runs/index.ts
-    api/runs/[id].ts
-    api/runs/[id]/events.ts
-    api/runs/[id]/cancel.ts
-    api/assets.ts
+  middleware.ts                  # Astro 入口，转发到 server/middleware
+  pages/                         # Astro 路由（独立保留）
+    index.astro
+    playground.astro
+    flow/[id].astro
+    api/flows/...
+    api/runs/...
     api/approvals/[token].ts
-  middleware.ts
-  components/
-    canvas/Canvas.tsx
-    canvas/Palette.tsx
-    canvas/Inspector.tsx
-    canvas/Toolbar.tsx
-    canvas/Dock.tsx
-    nodes/StartNode.tsx
-    nodes/EndNode.tsx
-    nodes/TaskNode.tsx
-    nodes/SubflowNode.tsx
-    nodes/LogicNode.tsx
-    edges/FlowEdge.tsx
-  containers/
-    Editor.tsx
-    DemoEditor.tsx
-    CloudEditor.tsx
-  core/
+    auth/...
+  client/                        # 浏览器端 UI / 状态 / 持久化
+    components/
+      canvas/
+        EditorToolbar.tsx
+        ExecutionEditor.tsx
+        ExpressionEditor.tsx
+        FlowMetaPanel.tsx
+        Inspector.tsx
+        RunHighlight.tsx
+        RunPanel.tsx
+        VariablesPanel.tsx
+      nodes/
+        NodeShell.tsx
+        StartNode.tsx
+        EndNode.tsx
+        TaskNode.tsx
+        SubflowNode.tsx
+        LogicNode.tsx
+      edges/
+        CustomEdge.tsx
+      ui/
+        button.tsx
+        dropdown-menu.tsx
+    containers/
+      app.tsx
+      Flow.tsx
+      FlowList.tsx
+    stores/
+      editorMachine.ts
+      persistenceActor.ts
+      saveScheduler.ts
+    persistence/
+      repository.ts
+      local.ts
+      remote.ts
+      index.ts
+    layout/
+      Layout.astro
+    styles/
+      global.css
+    lib/
+      utils.ts
+  common/                        # 客户端 / 服务端共享的领域层
     model/
       flow.ts
       node.ts
       edge.ts
       port.ts
-      expression.ts
+      factory.ts
+      ids.ts
     validation/
       connection.ts
       document.ts
-      diagnostics.ts
+      types.ts
     compiler/
-      compile.ts
-      xstate-adapter.ts
-      ids.ts
+      compileFlow.ts
+      demoActors.ts
     actions/
       registry.ts
-      builtin/
-        ai.ts
-        r2.ts
-        email.ts
-        http.ts
-        data.ts
+      builtin.ts
+      types.ts
     layout/
       d3Hierarchy.ts
-    persistence/
-      repository.ts
-      local.ts
-      remote.ts
-  runtime/
+    graph/
+      forkJoin.ts
     demo/
-      createDemoActor.ts
-      demoEnv.ts
-    shared/
-      clock.ts
-      snapshot.ts
-  server/
+      demoDocument.ts
+    expression/
+      index.ts
+    run/
+      types.ts
+    types/
+      env.d.ts
+  server/                        # Cloudflare Worker
+    entry.ts                     # Worker 入口（wrangler main）
+    middleware.ts                # 鉴权 middleware 实现
     auth.ts
     http.ts
     d1.ts
     flows.ts
+    runs.ts
+    runActions.ts
     FlowDO.ts
-    RunDO.ts              # M6
-  migrations/
-    0002_flow_index.sql
-  stores/
-    editorMachine.ts
-    persistenceActor.ts
-    saveScheduler.ts
-    runMachine.ts
-  lib/
-    utils.ts
+    RunDO.ts
+
+migrations/                      # D1 迁移（仓库根目录）
+  0002_flow_index.sql
 ```
 
 ### 15.3 环境与脚本
@@ -2475,7 +2487,7 @@ src/
 | 风险 | 影响 | 缓解 |
 | --- | --- | --- |
 | XState 6 beta 的破坏性变更 | store/编译器/运行时返工，运行中 snapshot 失效 | 精确锁定 `6.0.0-beta.7`；snapshot 写入版本；升级前跑全量 M0/M1 冒烟与恢复测试；canary 部署 |
-| `@xstate/react@7.0.0-beta.0` 不稳定 | 编辑器交互异常、SSR/hydration 问题 | 锁定 beta 版本；React 接入收敛到 `src/stores`；升级时优先跑 E2E |
+| `@xstate/react@7.0.0-beta.0` 不稳定 | 编辑器交互异常、SSR/hydration 问题 | 锁定 beta 版本；React 接入收敛到 `src/client/stores`；升级时优先跑 E2E |
 | `@ebichu-cc/auth` 接口或部署方式未定 | 登录/鉴权阻塞 | 先定义 `AuthAdapter`，提供本地 mock；接入时只改适配器 |
 | React Flow 嵌套坐标与拖动边界问题 | 子流程交互不稳定 | 统一坐标转换函数；E2E 覆盖拖入/拖出/解组；必要时限制跨层拖拽 |
 | `d3.hierarchy` 只接受树，而流程是 DAG | 跨边交叉、层次感弱于完整分层布局 | 先构造主父生成树再交给 `d3.tree`；cross edge 不参与布局；提供宽度感知 sweep；后续可新增边路由 |
@@ -2488,7 +2500,7 @@ src/
 
 ### 18.2 开放问题
 
-1. **XState 6 beta 升级策略**：每次 beta 升级是否保留现有 snapshot？何时切到 stable？升级差异始终收敛在 `xstate-adapter.ts` 与 `src/stores`。
+1. **XState 6 beta 升级策略**：每次 beta 升级是否保留现有 snapshot？何时切到 stable？升级差异始终收敛在 `xstate-adapter.ts` 与 `src/client/stores`。
 2. **`xstate/durable` 采用时机**：实验 API 稳定前，RunDO 是否继续使用自研 snapshot + clock + inbox。
 3. **`@ebichu-cc/auth` 契约**：会话格式、cookie 名称、用户 ID 类型、是否支持组织/租户。
 4. **并发语义**：v1 的 fork/join 是串行调度；v2 是否引入 `parallel` 区域让分支真正并发，以及届时与现有 `logic-*` 的 UI 区分。

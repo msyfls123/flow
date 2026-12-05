@@ -2,7 +2,7 @@ import type {
   RunEventInput,
   RunStartInput,
   RunStateView,
-} from '@/core/run/types';
+} from '@/common/run/types';
 import type { RunEventResult } from './RunDO';
 
 export interface RunDoStub {

@@ -4,7 +4,7 @@ import {
   createFlowId,
   sanitizeDocumentForStorage,
   type FlowDocument,
-} from '@/core/model';
+} from '@/common/model';
 import { flowStub, saveOutcomeError } from '@/server/flows';
 import { apiError, currentUser, json } from '@/server/http';
 

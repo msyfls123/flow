@@ -1,4 +1,4 @@
-import type { FlowDocument } from '@/core/model';
+import type { FlowDocument } from '@/common/model';
 import type { FlowUser } from './auth';
 
 export const MAX_DOCUMENT_BYTES = 2_000_000;

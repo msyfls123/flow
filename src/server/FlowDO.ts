@@ -2,7 +2,7 @@ import { DurableObject } from 'cloudflare:workers';
 import {
   sanitizeDocumentForStorage,
   type FlowDocument,
-} from '@/core/model';
+} from '@/common/model';
 import {
   buildFlowIndexRecord,
   softDeleteFlowIndex,

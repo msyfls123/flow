@@ -3,7 +3,7 @@
   "compatibility_date": "2026-11-23",
   "compatibility_flags": ["global_fetch_strictly_public"],
   "name": "flow",
-  "main": "src/index.ts",
+  "main": "src/server/entry.ts",
   "assets": {
     "directory": "./dist",
     "binding": "ASSETS"

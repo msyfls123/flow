@@ -1,9 +1,9 @@
 import { DurableObject } from 'cloudflare:workers';
 import { createActor } from 'xstate';
 import { restoreActor } from 'xstate/persist';
-import type { FlowDocument, FlowNode, WaitEvent } from '@/core/model';
-import { compileFlow } from '@/core/compiler';
-import { createDemoActors } from '@/core/compiler/demoActors';
+import type { FlowDocument, FlowNode, WaitEvent } from '@/common/model';
+import { compileFlow } from '@/common/compiler';
+import { createDemoActors } from '@/common/compiler/demoActors';
 import type {
   RunApprovalLink,
   RunEventInput,
@@ -12,7 +12,7 @@ import type {
   RunStateView,
   RunWaitingEvent,
   ServerRunStatus,
-} from '@/core/run/types';
+} from '@/common/run/types';
 import {
   createCloudActionRegistry,
   describeEmailError,

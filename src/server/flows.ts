@@ -1,4 +1,4 @@
-import type { FlowDocument } from '@/core/model';
+import type { FlowDocument } from '@/common/model';
 import type {
   DeleteOutcome,
   FlowVersionSummary,

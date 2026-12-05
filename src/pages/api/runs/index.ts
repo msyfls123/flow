@@ -1,6 +1,6 @@
 import type { APIRoute } from 'astro';
 import { env } from 'cloudflare:workers';
-import type { FlowDocument } from '@/core/model';
+import type { FlowDocument } from '@/common/model';
 import { flowStub } from '@/server/flows';
 import {
   apiError,

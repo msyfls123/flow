@@ -1,7 +1,7 @@
-import type { ActionRegistry } from '@/core/actions';
-import { defaultActionRegistry } from '@/core/actions';
-import { renderTemplate } from '@/core/actions/builtin';
-import type { ActionContext } from '@/core/actions';
+import type { ActionRegistry } from '@/common/actions';
+import { defaultActionRegistry } from '@/common/actions';
+import { renderTemplate } from '@/common/actions/builtin';
+import type { ActionContext } from '@/common/actions';
 
 interface CloudEnv {
   AI?: {

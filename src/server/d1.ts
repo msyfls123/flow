@@ -3,7 +3,7 @@ import type {
   FlowSummary,
   ListQuery,
   Page,
-} from '@/core/model';
+} from '@/common/model';
 
 /**
  * A rebuildable projection of a flow, stored in D1 so the list page does not

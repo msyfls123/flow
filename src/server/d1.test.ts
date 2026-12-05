@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { FlowDocument } from '@/core/model';
+import type { FlowDocument } from '@/common/model';
 import {
   buildFlowIndexRecord,
   decodeCursor,
