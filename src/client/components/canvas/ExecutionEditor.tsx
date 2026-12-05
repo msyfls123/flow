@@ -16,6 +16,8 @@ import {
 } from '@/common/actions';
 import { getFlowRepository } from '@/client/persistence';
 import { useEditorSelector } from '@/client/stores';
+import { AssignmentFields } from './AssignmentFields';
+import { VarsInput } from './VarsInput';
 import { formatBytes, type FileRef } from '@/common/model';
 import type {
   ActionStep,
@@ -122,13 +124,15 @@ function R2KeyInput({
 
   return (
     <div className="flex items-center gap-1">
-      <input
-        className={smallFieldClass}
-        aria-label={field.label}
-        placeholder={field.placeholder}
-        value={String(value ?? '')}
-        onChange={(event) => onChange(event.target.value)}
-      />
+      <div className="min-w-0 flex-1">
+        <VarsInput
+          mode="template"
+          ariaLabel={field.label}
+          placeholder={field.placeholder}
+          value={String(value ?? '')}
+          onChange={onChange}
+        />
+      </div>
       {cloud && (
         <DropdownMenu>
           <DropdownMenuTrigger
@@ -208,13 +212,14 @@ function ActionFieldInput({
 
   if (field.type === 'textarea') {
     return (
-      <textarea
-        className={`${smallFieldClass} font-mono`}
-        aria-label={field.label}
+      <VarsInput
+        mode="template"
+        multiline
         rows={2}
+        ariaLabel={field.label}
         placeholder={field.placeholder}
         value={String(value ?? '')}
-        onChange={(event) => onChange(event.target.value)}
+        onChange={onChange}
       />
     );
   }
@@ -272,7 +277,7 @@ function ActionFieldInput({
         {rows.map(([name, item], index) => (
           <div key={index} className="flex items-center gap-1">
             <input
-              className={smallFieldClass}
+              className={`${smallFieldClass} min-w-0 flex-1`}
               aria-label={`${field.label} 名称 ${index + 1}`}
               placeholder="Header"
               value={name}
@@ -286,21 +291,21 @@ function ActionFieldInput({
                 )
               }
             />
-            <input
-              className={smallFieldClass}
-              aria-label={`${field.label} 值 ${index + 1}`}
-              placeholder="值（支持模板）"
-              value={item}
-              onChange={(event) =>
-                update(
-                  rows.map((row, rowIndex) =>
-                    rowIndex === index
-                      ? [row[0], event.target.value]
-                      : row,
-                  ),
-                )
-              }
-            />
+            <div className="min-w-0 flex-1">
+              <VarsInput
+                mode="template"
+                ariaLabel={`${field.label} 值 ${index + 1}`}
+                placeholder="值（支持模板）"
+                value={item}
+                onChange={(next) =>
+                  update(
+                    rows.map((row, rowIndex) =>
+                      rowIndex === index ? [row[0], next] : row,
+                    ),
+                  )
+                }
+              />
+            </div>
             <button
               type="button"
               aria-label={`删除 ${field.label} ${index + 1}`}
@@ -334,12 +339,12 @@ function ActionFieldInput({
   }
 
   return (
-    <input
-      className={smallFieldClass}
-      aria-label={field.label}
+    <VarsInput
+      mode="template"
+      ariaLabel={field.label}
       placeholder={field.placeholder}
       value={String(value ?? '')}
-      onChange={(event) => onChange(event.target.value)}
+      onChange={onChange}
     />
   );
 }
@@ -462,63 +467,62 @@ function InstantSteps({
                 <Trash2 className="size-3" />
               </button>
             </div>
-            <input
-              aria-label="写入路径"
-              className={`${smallFieldClass} font-mono`}
-              placeholder={`默认 vars.${step.id}`}
-              value={step.assignTo ?? ''}
-              onChange={(event) =>
+            <AssignmentFields
+              assignTo={step.assignTo ?? ''}
+              valueFrom={step.valueFrom ?? ''}
+              assignLabel="写入路径"
+              assignPlaceholder={`默认 vars.${step.id}`}
+              valuePlaceholder="取值 JSONata（可选）"
+              onAssignToChange={(next) =>
                 onChange(
                   steps.map((item) =>
                     item.id === step.id
-                      ? { ...item, assignTo: event.target.value || undefined }
+                      ? { ...item, assignTo: next || undefined }
+                      : item,
+                  ),
+                )
+              }
+              onValueFromChange={(next) =>
+                onChange(
+                  steps.map((item) =>
+                    item.id === step.id
+                      ? { ...item, valueFrom: next || undefined }
                       : item,
                   ),
                 )
               }
             />
-            <input
-              aria-label="取值表达式"
-              className={`${smallFieldClass} font-mono`}
-              placeholder="取值 JSONata（可选），如 {{ vars.abc.efg }}"
-              value={step.valueFrom ?? ''}
-              onChange={(event) =>
-                onChange(
-                  steps.map((item) =>
-                    item.id === step.id
-                      ? { ...item, valueFrom: event.target.value || undefined }
-                      : item,
-                  ),
-                )
-              }
-            />
-            <input
-              aria-label="步骤条件"
-              className={`${smallFieldClass} font-mono`}
-              placeholder="执行条件（可选），例如 vars.ready"
-              value={step.when ?? ''}
-              onChange={(event) =>
-                onChange(
-                  steps.map((item) =>
-                    item.id === step.id
-                      ? { ...item, when: event.target.value || undefined }
-                      : item,
-                  ),
-                )
-              }
-            />
+            <div>
+              <div className={labelClass}>执行条件（可选）</div>
+              <VarsInput
+                mode="expression"
+                ariaLabel="步骤条件"
+                placeholder="执行条件（可选），例如 vars.ready"
+                value={step.when ?? ''}
+                onChange={(next) =>
+                  onChange(
+                    steps.map((item) =>
+                      item.id === step.id
+                        ? { ...item, when: next || undefined }
+                        : item,
+                    ),
+                  )
+                }
+              />
+            </div>
             {step.valueFrom?.trim() ? (
               <p className="text-[10px] text-muted-foreground">
                 已设置取值表达式，写入值/模板将被忽略。
               </p>
             ) : step.type === 'data.template' ? (
-              <textarea
-                aria-label="模板"
-                className={`${smallFieldClass} font-mono`}
+              <VarsInput
+                mode="template"
+                multiline
                 rows={2}
+                ariaLabel="模板"
                 placeholder="例如 {{ vars.topic }}"
                 value={String(step.config?.template ?? '')}
-                onChange={(event) =>
+                onChange={(next) =>
                   onChange(
                     steps.map((item) =>
                       item.id === step.id
@@ -526,7 +530,7 @@ function InstantSteps({
                             ...item,
                             config: {
                               ...item.config,
-                              template: event.target.value,
+                              template: next,
                             },
                           }
                         : item,
@@ -633,48 +637,27 @@ function InvokeEditor({
         />
       )}
 
-      <div>
-        <div className={labelClass}>输出写入 vars</div>
-        <input
-          className={`${smallFieldClass} font-mono`}
-          aria-label="输出写入 vars"
-          placeholder={`默认 vars.<nodeId>`}
-          value={step.assignTo ?? ''}
-          onChange={(event) =>
-            onChange({
-              ...execution,
-              invoke: {
-                ...step,
-                assignTo: event.target.value || undefined,
-              },
-            })
-          }
-        />
-      </div>
-
-      <div>
-        <div className={labelClass}>取值表达式（可选）</div>
-        <input
-          className={`${smallFieldClass} font-mono`}
-          aria-label="取值表达式"
-          placeholder="output.file 或 {{ vars.response.body }}"
-          value={step.valueFrom ?? ''}
-          onChange={(event) =>
-            onChange({
-              ...execution,
-              invoke: {
-                ...step,
-                valueFrom: event.target.value || undefined,
-              },
-            })
-          }
-        />
-        <p className="mt-0.5 text-[10px] text-muted-foreground">
-          留空写入完整输出；可用 JSONata 选取嵌套数据，如 output.file 或
-          {' '}
-          {'{{ vars.abc.efg }}'}。
-        </p>
-      </div>
+      <AssignmentFields
+        assignTo={step.assignTo ?? ''}
+        valueFrom={step.valueFrom ?? ''}
+        assignLabel="输出写入 vars"
+        assignPlaceholder="默认 vars.<nodeId>"
+        valueLabel="取值表达式"
+        valuePlaceholder="output.file 或 {{ vars.response.body }}"
+        valueHint="留空写入完整输出；可用 JSONata 选取嵌套数据，如 output.file 或 {{ vars.abc.efg }}。"
+        onAssignToChange={(next) =>
+          onChange({
+            ...execution,
+            invoke: { ...step, assignTo: next || undefined },
+          })
+        }
+        onValueFromChange={(next) =>
+          onChange({
+            ...execution,
+            invoke: { ...step, valueFrom: next || undefined },
+          })
+        }
+      />
 
       <div className="flex items-center justify-between">
         <label className="flex items-center gap-2 text-[11px]">
@@ -826,26 +809,25 @@ function WaitEditor({
             <>
               <div>
                 <div className={labelClass}>提示</div>
-                <textarea
-                  className={smallFieldClass}
-                  aria-label="人工提示"
+                <VarsInput
+                  mode="template"
+                  multiline
                   rows={2}
+                  ariaLabel="人工提示"
                   value={wait.prompt}
-                  onChange={(event) =>
-                    changeWait({ ...wait, prompt: event.target.value })
-                  }
+                  onChange={(next) => changeWait({ ...wait, prompt: next })}
                 />
               </div>
               <div>
                 <div className={labelClass}>处理人</div>
-                <input
-                  className={smallFieldClass}
-                  aria-label="处理人"
+                <VarsInput
+                  mode="template"
+                  ariaLabel="处理人"
                   value={wait.assignee ?? ''}
-                  onChange={(event) =>
+                  onChange={(next) =>
                     changeWait({
                       ...wait,
-                      assignee: event.target.value || undefined,
+                      assignee: next || undefined,
                     })
                   }
                 />
@@ -935,20 +917,17 @@ function WaitEditor({
                         })
                       }
                     />
-                    <input
-                      className={`${smallFieldClass} font-mono`}
-                      aria-label="事件写入路径"
+                    <VarsInput
+                      mode="key"
+                      ariaLabel="事件写入路径"
                       placeholder="写入 vars"
                       value={event.assignTo ?? ''}
-                      onChange={(changeEvent) =>
+                      onChange={(next) =>
                         changeWait({
                           ...wait,
                           events: wait.events.map((item) =>
                             item.name === event.name
-                              ? {
-                                  ...item,
-                                  assignTo: changeEvent.target.value || undefined,
-                                }
+                              ? { ...item, assignTo: next || undefined }
                               : item,
                           ),
                         })
@@ -1071,17 +1050,18 @@ export function ExecutionEditor({
       {execution.kind === 'invoke' && (
         <div>
           <div className={labelClass}>执行条件（JSONata 子集，可选）</div>
-          <input
-            className={smallFieldClass}
+          <VarsInput
+            mode="expression"
+            ariaLabel="invoke 执行条件"
             placeholder="例如 vars.ready == true"
             value={execution.invoke.when ?? ''}
-            onChange={(event) =>
+            onChange={(next) =>
               update({
                 execution: {
                   ...execution,
                   invoke: {
                     ...execution.invoke,
-                    when: event.target.value || undefined,
+                    when: next || undefined,
                   },
                 },
               })

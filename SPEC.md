@@ -798,6 +798,8 @@ const points = tree<LayoutNode>()
 - 声明变量支持增删改：key、类型（`string/number/boolean/object/file/any`）、默认值、描述；通过 `VARIABLES_SET` 写入文档并参与持久化/撤销。
 - 运行时 vars 来自 editor context 的 `lastRun` 快照，不写入文档、不进入撤销栈、不参与持久化；重新运行时清空，重置流程时清空。
 - 运行面板提供「运行变量」覆盖区：启动前可改本次运行的初始值，`compileFlow` 的 `initialVars` 会覆盖声明变量的默认值。`file` 类型变量提供文件选择器：云端上传到 `POST /api/flows/:id/assets`（存入 `flows/<flowId>/assets/`），Demo 模式读取为 data URL。
+- 所有变量/表达式输入统一使用 `VarsInput`（`src/client/components/canvas/VarsInput.tsx`）：输入框右侧 Popover 列出声明变量、节点输出与常用 JSONata 语法（表达式模式可插入；模板模式作为参考），并提供 JSONata 文档链接。
+- 「输出写入 vars」与「取值表达式」并排在一个 grid 中，复用于 `instant` 步骤与 `invoke` 动作（`AssignmentFields`）；前者为 key 模式（插入变量 key），后者为 expression 模式（插入 `vars.x`）。
 - 任务节点的 Inspector 提供「写入变量」：`instant` 节点可增删 `data.set` / `data.template` 步骤并配置 `assignTo` 与可选的 JSONata `valueFrom`；`invoke` 节点可配置输出写入路径 `assignTo` 与可选的 `valueFrom`（可访问 `output` / `vars` / `meta`）。
 - ExpressionEditor 的「变量」按钮打开同一变量面板浮层；点击条目会把 `vars.key` 或 `vars["node-id"]` 插入到光标处。
 - 带连字符的键统一使用括号字符串写法，避免 `-` 被解析成减号。
