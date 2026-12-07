@@ -134,15 +134,24 @@ export function Flow({
   const [feedback, setFeedback] = useState<string | null>(null);
   const [runOpen, setRunOpen] = useState(false);
   const [runRequest, setRunRequest] = useState(0);
+  const [attachRunId, setAttachRunId] = useState<string | null>(null);
 
   const startRun = useCallback(() => {
     setPendingConnection(null);
+    setAttachRunId(null);
     setRunOpen(true);
     setRunRequest((value) => value + 1);
   }, []);
 
+  const openRun = useCallback((runId: string) => {
+    setPendingConnection(null);
+    setAttachRunId(runId);
+    setRunOpen(true);
+  }, []);
+
   const closeRun = useCallback(() => {
     setRunOpen(false);
+    setAttachRunId(null);
     setPendingConnection(null);
     actorRef.send({ type: 'RUN_CLEAR' });
   }, [actorRef]);
@@ -428,6 +437,7 @@ export function Flow({
               mode={mode}
               runOpen={runOpen}
               onRun={startRun}
+              onOpenRun={openRun}
               onExport={exportDefinition}
             />
           </Panel>
@@ -437,6 +447,7 @@ export function Flow({
         <RunPanel
           open={runOpen}
           runRequest={runRequest}
+          attachRunId={attachRunId}
           onClose={closeRun}
         />
 

@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react';
-import { ChevronLeft, History, RefreshCw } from 'lucide-react';
+import { ChevronLeft, History, Play, RefreshCw } from 'lucide-react';
 import type {
   RunIndexDetail,
   RunIndexItem,
@@ -9,6 +9,7 @@ import type { RunStateView, ServerRunStatus } from '@/common/run/types';
 import { getFlowRepository } from '@/client/persistence';
 import { useEditorSelector } from '@/client/stores';
 import { cn } from '@/client/lib/utils';
+import { RunStatusIcon } from './RunStatusIcon';
 import {
   Drawer,
   DrawerClose,
@@ -53,6 +54,10 @@ function statusClass(status: ServerRunStatus): string {
     default:
       return 'bg-muted text-muted-foreground';
   }
+}
+
+function isLiveStatus(status: ServerRunStatus): boolean {
+  return status === 'pending' || status === 'running' || status === 'waiting';
 }
 
 function formatDate(timestamp?: number): string {
@@ -101,7 +106,11 @@ async function fetchJson<T>(url: string): Promise<T> {
   return (await response.json()) as T;
 }
 
-export function RunHistoryButton() {
+export function RunHistoryButton({
+  onOpenRun,
+}: {
+  onOpenRun: (runId: string) => void;
+}) {
   const cloud = getFlowRepository().mode === 'cloud';
   const doc = useEditorSelector((snapshot) => snapshot.context.doc);
   const [open, setOpen] = useState(false);
@@ -174,6 +183,11 @@ export function RunHistoryButton() {
     } finally {
       setDetailLoading(false);
     }
+  };
+
+  const openInRunPanel = (runId: string) => {
+    onOpenRun(runId);
+    changeOpen(false);
   };
 
   if (!cloud) return null;
@@ -250,32 +264,48 @@ export function RunHistoryButton() {
                   <p className="text-muted-foreground">暂无运行记录。</p>
                 )}
                 {items.map((item) => (
-                  <button
+                  <div
                     key={item.runId}
-                    type="button"
-                    className="w-full rounded border border-border bg-card px-2 py-1.5 text-left hover:bg-muted/60"
-                    onClick={() => void selectRun(item)}
+                    className="flex items-stretch overflow-hidden rounded border border-border bg-card"
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <span
-                        className={cn(
-                          'rounded px-1.5 py-0.5 text-[10px] font-medium',
-                          statusClass(item.status),
-                        )}
+                    <button
+                      type="button"
+                      className="min-w-0 flex-1 px-2 py-1.5 text-left hover:bg-muted/60"
+                      onClick={() => void selectRun(item)}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span
+                          className={cn(
+                            'inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium',
+                            statusClass(item.status),
+                          )}
+                        >
+                          <RunStatusIcon status={item.status} />
+                          {STATUS_LABEL[item.status]}
+                        </span>
+                        <span className="shrink-0 font-mono text-[9px] text-muted-foreground">
+                          {formatDuration(item.startedAt, item.finishedAt)}
+                        </span>
+                      </div>
+                      <div className="mt-1 flex items-center justify-between gap-2 text-[10px] text-muted-foreground">
+                        <span>{formatDate(item.startedAt)}</span>
+                        <span className="truncate">
+                          {item.endNodeLabel ?? item.endNodeId ?? '—'}
+                        </span>
+                      </div>
+                    </button>
+                    {isLiveStatus(item.status) && (
+                      <button
+                        type="button"
+                        className="flex w-8 shrink-0 items-center justify-center border-l border-border text-muted-foreground hover:bg-muted hover:text-foreground"
+                        aria-label="在运行面板中查看"
+                        title="在运行面板中查看"
+                        onClick={() => openInRunPanel(item.runId)}
                       >
-                        {STATUS_LABEL[item.status]}
-                      </span>
-                      <span className="shrink-0 font-mono text-[9px] text-muted-foreground">
-                        {formatDuration(item.startedAt, item.finishedAt)}
-                      </span>
-                    </div>
-                    <div className="mt-1 flex items-center justify-between gap-2 text-[10px] text-muted-foreground">
-                      <span>{formatDate(item.startedAt)}</span>
-                      <span className="truncate">
-                        {item.endNodeLabel ?? item.endNodeId ?? '—'}
-                      </span>
-                    </div>
-                  </button>
+                        <Play className="size-3.5" />
+                      </button>
+                    )}
+                  </div>
                 ))}
                 {nextCursor && (
                   <button
@@ -300,10 +330,11 @@ export function RunHistoryButton() {
                   <div className="flex items-center gap-2">
                     <span
                       className={cn(
-                        'rounded px-1.5 py-0.5 text-[10px] font-medium',
+                        'inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium',
                         statusClass(status),
                       )}
                     >
+                      <RunStatusIcon status={status} />
                       {STATUS_LABEL[status]}
                     </span>
                     {live && (
@@ -315,6 +346,16 @@ export function RunHistoryButton() {
                       <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
                         变量已截断
                       </span>
+                    )}
+                    {isLiveStatus(status) && (
+                      <button
+                        type="button"
+                        className="ml-auto flex items-center gap-1 rounded border border-border px-2 py-0.5 text-[10px] text-muted-foreground hover:bg-muted hover:text-foreground"
+                        onClick={() => openInRunPanel(selected.runId)}
+                      >
+                        <Play className="size-3" />
+                        在运行面板中查看
+                      </button>
                     )}
                   </div>
                 )}

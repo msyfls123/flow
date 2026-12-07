@@ -15,7 +15,14 @@ import { compileFlow } from '@/common/compiler';
 import type { RunStateView, ServerRunStatus } from '@/common/run/types';
 import { getFlowRepository } from '@/client/persistence';
 import { useEditorActorRef, useEditorSelector } from '@/client/stores';
+import {
+  Accordion,
+  AccordionContent,
+  AccordionItem,
+  AccordionTrigger,
+} from '@/client/components/ui/accordion';
 import { cn } from '@/client/lib/utils';
+import { RunStatusIcon } from './RunStatusIcon';
 
 interface RunLog {
   id: number;
@@ -377,10 +384,12 @@ function waitEventNames(doc: FlowDocument): string[] {
 export function RunPanel({
   open,
   runRequest,
+  attachRunId,
   onClose,
 }: {
   open: boolean;
   runRequest: number;
+  attachRunId?: string | null;
   onClose: () => void;
 }) {
   const doc = useEditorSelector((snapshot) => snapshot.context.doc);
@@ -404,6 +413,9 @@ export function RunPanel({
   const subscriptionRef = useRef<{ unsubscribe: () => void } | null>(null);
   const visitedRef = useRef<string[]>([]);
   const visitedSet = useRef<Set<string>>(new Set());
+  // True while the panel is showing a run attached from history (not started
+  // here); starting a new run must not cancel that historical run.
+  const attachedRef = useRef(false);
   const logViewportRef = useRef<HTMLDivElement | null>(null);
   const logId = useRef(0);
   const handledRequest = useRef(0);
@@ -477,6 +489,7 @@ export function RunPanel({
       void fetch(`/api/runs/${cloudRunId}/cancel`, {
         method: 'POST',
       }).catch(() => undefined);
+      attachedRef.current = false;
       setCloudRunId(null);
       setCloudState(null);
       editorRef.send({ type: 'RUN_CLEAR' });
@@ -501,11 +514,14 @@ export function RunPanel({
   }, [appendLog, cloudRunId, editorRef]);
 
   const startCloud = useCallback(async () => {
-    if (cloudRunId) {
+    // Only cancel the run if this panel started it. An attached historical run
+    // should keep running server-side when a new run is started.
+    if (cloudRunId && !attachedRef.current) {
       void fetch(`/api/runs/${cloudRunId}/cancel`, {
         method: 'POST',
       }).catch(() => undefined);
     }
+    attachedRef.current = false;
     setCloudRunId(null);
     setCloudState(null);
     setError(null);
@@ -723,6 +739,21 @@ export function RunPanel({
     }
   }, [runRequest, start]);
 
+  // Attach to an existing cloud run (from run history) instead of starting a
+  // new one. Setting `cloudRunId` lets the polling effect load its live state.
+  useEffect(() => {
+    if (!open || !attachRunId) return;
+    attachedRef.current = true;
+    setCloudRunId(attachRunId);
+    setCloudState(null);
+    setSession(null);
+    setSnapshot(null);
+    setStopped(false);
+    setError(null);
+    setLogs([]);
+    editorRef.send({ type: 'RUN_CLEAR' });
+  }, [attachRunId, open, editorRef]);
+
   useEffect(
     () => () => {
       subscriptionRef.current?.unsubscribe();
@@ -773,6 +804,10 @@ export function RunPanel({
   const runtimeEntries = Object.entries(
     (snapshot?.context?.vars as Record<string, unknown> | undefined) ?? {},
   );
+  const outcome = snapshot?.context?.meta?.outcome;
+  const runId = cloud ? cloudState?.id : undefined;
+  const stateCount = logs.filter((item) => item.kind === 'state').length;
+  const hasDetails = Boolean(runId || outcome);
 
   const sendEvent = async () => {
     const name = eventName.trim();
@@ -863,23 +898,20 @@ export function RunPanel({
         </span>
         <span
           className={cn(
-            'rounded px-1.5 py-0.5 text-[10px] font-medium',
+            'inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium',
             status === 'done' && 'bg-emerald-500/15 text-emerald-600',
             status === 'active' && 'bg-amber-500/15 text-amber-600',
             (status === 'error' || status === 'stopped') &&
               'bg-destructive/15 text-destructive',
+            status === 'waiting' && 'bg-blue-500/15 text-blue-600',
             status === undefined && 'bg-muted text-muted-foreground',
           )}
         >
+          <RunStatusIcon status={status} />
           {statusLabel(status)}
         </span>
-        {snapshot?.context?.meta?.outcome && (
-          <span className="text-[10px] text-muted-foreground">
-            outcome: {snapshot.context.meta.outcome}
-          </span>
-        )}
         <span className="text-[10px] text-muted-foreground">
-          {logs.filter((item) => item.kind === 'state').length} 个状态
+          {stateCount} 个状态
         </span>
 
         <div className="ml-auto flex items-center gap-1">
@@ -907,6 +939,39 @@ export function RunPanel({
           </button>
         </div>
       </div>
+
+      {hasDetails && (
+        <Accordion className="border-b px-3">
+          <AccordionItem value="details">
+            <AccordionTrigger className="py-1">运行详情</AccordionTrigger>
+            <AccordionContent>
+              <dl className="space-y-1">
+                {runId && (
+                  <div className="flex gap-2">
+                    <dt className="w-14 shrink-0 text-muted-foreground">
+                      run id
+                    </dt>
+                    <dd
+                      className="min-w-0 select-all truncate font-mono"
+                      title={`运行 ID：${runId}`}
+                    >
+                      {runId}
+                    </dd>
+                  </div>
+                )}
+                {outcome && (
+                  <div className="flex gap-2">
+                    <dt className="w-14 shrink-0 text-muted-foreground">
+                      outcome
+                    </dt>
+                    <dd className="font-mono">{outcome}</dd>
+                  </div>
+                )}
+              </dl>
+            </AccordionContent>
+          </AccordionItem>
+        </Accordion>
+      )}
 
       <div className="grid min-h-0 flex-1 grid-cols-[1fr_260px] divide-x">
         <div className="flex min-h-0 flex-col">

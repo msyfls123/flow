@@ -55,11 +55,13 @@ export function EditorToolbar({
   mode = 'demo',
   runOpen,
   onRun,
+  onOpenRun,
   onExport,
 }: {
   mode?: 'demo' | 'cloud';
   runOpen: boolean;
   onRun: () => void;
+  onOpenRun: (runId: string) => void;
   onExport: () => void;
 }) {
   const actorRef = useEditorActorRef();
@@ -289,7 +291,7 @@ export function EditorToolbar({
         <Save className="size-3.5" />
       </button>
 
-      {mode === 'cloud' && <RunHistoryButton />}
+      {mode === 'cloud' && <RunHistoryButton onOpenRun={onOpenRun} />}
 
       {mode === 'demo' && (
         <>
