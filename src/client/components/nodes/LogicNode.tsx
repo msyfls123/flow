@@ -15,6 +15,11 @@ const LOGIC_LABELS: Record<
   'logic-not': { badge: 'NOT', description: '条件取反' },
 };
 
+// React Flow scales handles with the canvas zoom. Enlarging the hit box with a
+// transparent pseudo-element keeps the dot grabbable when zoomed out.
+const sourceHandleClass =
+  "z-10 size-2.5 border-2 border-background after:absolute after:-inset-1 after:rounded-full after:content-['']";
+
 export function LogicNode({ id, type, data, selected }: NodeProps<FlowNode>) {
   const nodeType =
     type && type.startsWith('logic-')
@@ -103,51 +108,74 @@ export function LogicNode({ id, type, data, selected }: NodeProps<FlowNode>) {
 
       {isXor ? (
         <>
+          <div className="relative h-4 border-t px-2 pt-0.5 text-[10px] text-muted-foreground">
+            {branches.map((branch, index) => (
+              <span
+                key={branch.key}
+                className="absolute max-w-16 -translate-x-1/2 truncate"
+                style={{
+                  left: branchLeft(index, branches.length + 1),
+                }}
+              >
+                {branch.label ?? branch.key}
+              </span>
+            ))}
+            {branches.length === 0 && (
+              <span className="absolute left-1/2 -translate-x-1/2">分支</span>
+            )}
+            <span
+              className="absolute -translate-x-1/2 text-muted-foreground/70"
+              style={{ left: branchLeft(branches.length, branches.length + 1) }}
+            >
+              else
+            </span>
+          </div>
           {branches.map((branch, index) => (
             <Handle
               key={branch.key}
               type="source"
               position={Position.Bottom}
               id={`out:branch:${branch.key}`}
+              title={branch.label ?? branch.key}
               style={{ left: branchLeft(index, branches.length + 1) }}
-              className="size-2.5 border-2 border-background bg-sky-500"
+              className={cn(sourceHandleClass, 'bg-sky-500')}
             />
           ))}
           <Handle
             type="source"
             position={Position.Bottom}
             id="out:else"
+            title="兜底分支"
             style={{ left: branchLeft(branches.length, branches.length + 1) }}
-            className="size-2.5 border-2 border-border bg-muted-foreground"
+            className={cn(sourceHandleClass, 'bg-muted-foreground')}
           />
-          <div className="flex justify-around border-t px-3 py-1 text-[10px] text-muted-foreground">
-            {branches.map((branch) => (
-              <span key={branch.key}>{branch.label ?? branch.key}</span>
-            ))}
-            {branches.length === 0 && <span>分支</span>}
-            <span className="text-muted-foreground/70">else</span>
-          </div>
         </>
       ) : (
         <>
+          <div className="relative h-4 border-t px-2 pt-0.5 text-[10px] text-muted-foreground">
+            <span className="absolute -translate-x-1/2" style={{ left: '32%' }}>
+              true
+            </span>
+            <span className="absolute -translate-x-1/2" style={{ left: '68%' }}>
+              false
+            </span>
+          </div>
           <Handle
             type="source"
             position={Position.Bottom}
             id="out:true"
+            title="条件为真"
             style={{ left: '32%' }}
-            className="size-2.5 border-2 border-background bg-emerald-500"
+            className={cn(sourceHandleClass, 'bg-emerald-500')}
           />
           <Handle
             type="source"
             position={Position.Bottom}
             id="out:false"
+            title="条件为假"
             style={{ left: '68%' }}
-            className="size-2.5 border-2 border-background bg-rose-500"
+            className={cn(sourceHandleClass, 'bg-rose-500')}
           />
-          <div className="flex justify-between border-t px-4 py-1 text-[10px] text-muted-foreground">
-            <span>true</span>
-            <span>false</span>
-          </div>
         </>
       )}
     </div>

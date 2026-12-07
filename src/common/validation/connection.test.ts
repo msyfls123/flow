@@ -110,4 +110,62 @@ describe('validateConnection', () => {
     expect(result.ok).toBe(false);
     expect(result.code).toBe('E_FANIN');
   });
+
+  it('allows XOR branch handles to connect downstream', () => {
+    const doc = buildDoc(
+      [
+        makeNode('logic-xor', 'xor', {
+          gate: {
+            operands: [],
+            branches: [{ key: 'branch1', label: '分支 1' }],
+          },
+        }),
+        makeNode('task', 'task'),
+      ],
+      [],
+    );
+
+    expect(
+      validateConnection(doc, {
+        source: 'xor',
+        target: 'task',
+        sourceHandle: 'out:branch:branch1',
+        targetHandle: 'in',
+      }).ok,
+    ).toBe(true);
+  });
+
+  it('limits each XOR branch to a single outgoing edge', () => {
+    const doc = buildDoc(
+      [
+        makeNode('logic-xor', 'xor', {
+          gate: {
+            operands: [],
+            branches: [{ key: 'branch1', label: '分支 1' }],
+          },
+        }),
+        makeNode('task', 'a'),
+        makeNode('task', 'b'),
+      ],
+      [
+        {
+          id: 'e1',
+          source: 'xor',
+          target: 'a',
+          sourceHandle: 'out:branch:branch1',
+          targetHandle: 'in',
+          type: 'custom',
+        },
+      ],
+    );
+
+    const result = validateConnection(doc, {
+      source: 'xor',
+      target: 'b',
+      sourceHandle: 'out:branch:branch1',
+      targetHandle: 'in',
+    });
+    expect(result.ok).toBe(false);
+    expect(result.code).toBe('E_FANOUT');
+  });
 });
