@@ -287,6 +287,11 @@ function formatStateValue(value: unknown, doc: FlowDocument): string {
 
   return Object.entries(value as Record<string, unknown>)
     .map(([key, child]) => {
+      // Generated regions from XState parallel states are not flow nodes; show
+      // the active branch states without the internal region key.
+      if (!doc.nodes.some((node) => node.id === key)) {
+        return formatStateValue(child, doc);
+      }
       if (typeof child === 'string') {
         return `${stateLabel(doc, key)} / ${stateLabel(doc, child)}`;
       }

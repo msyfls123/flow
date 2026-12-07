@@ -51,7 +51,7 @@
 - 完整兼容 BPMN 2.0 或 SCXML 全量语义。
 - 在浏览器或服务端执行任意用户 JavaScript。
 - 移动端完整编辑（移动端仅提供只读查看与审批）。
-- 真正的并发执行（分支同时运行）。v1 的 AND/OR join 采用确定性串行调度，详见 8.6。
+- 任意复杂 fork/join（嵌套 fork、分支共享节点、跨层级汇合）；v1 仅支持同一层级内的线性分支 fan-out/join。
 - 单点登录、组织/团队成员管理（由 `@ebichu-cc/auth` 的后续能力决定）。
 
 ### 2.5 术语表
@@ -965,7 +965,13 @@ export interface Diagnostic {
    - **AND join 必须有对应的 fork 区域**，否则报 `E_JOIN_UNSUPPORTED`。
    - **OR 多入边允许没有 fork**，作为互斥分支的合并点：任意入边到达即继续。
 
-当前 fork/join 采用**确定性串行调度**：AND 会依次执行每条分支再进入 join，OR 只执行优先级最高的一条分支。它不是真正的并发执行，但满足“所有分支完成再继续”（AND）和“任一分支完成即继续”（OR）的语义。真正的并发执行仍留给 v2 的 `parallel` 区域。
+当前 fork/join 会编译为 **XState `parallel` 状态**：
+
+- **AND join**：所有分支并发运行；每个分支到达区域内 final 后，parallel 状态通过 `onDone` 进入 join。
+- **OR join**：所有分支并发启动；第一个完成的分支直接转移到 join，其余分支被取消（first-wins）。
+- 分支必须是**同一层级内的线性 `out` 链**，且全部汇合到同一个 AND/OR 节点。
+- 等待节点（human / event）的事件/超时出口不能直接放在 fork 分支里；需要并发等待时请用 subflow 封装，或改用单个等待节点的 `timeoutMs`。
+- 嵌套 fork、分支共享节点、不同 join 汇合等复杂图形仍会报编译错误。
 
 - `logic-not` / `logic-xor` 仍然只有 1 条入边。
 - AND/OR 作为 join 时，`operands` 可以为空；非空时会在汇合后继续作为条件过滤。
@@ -1059,13 +1065,35 @@ check: {
 }
 ```
 
-### 8.6 v2 扩展
+```ts
+// fork/join region（AND）：fork 进入 parallel；每个分支完成自己的 final 后 onDone
+fork: { always: { target: '__fork_fork' } },
+'__fork_fork': {
+  type: 'parallel',
+  states: {
+    '__region_fork_0': {
+      initial: 'a',
+      states: { a: { /* ... */ }, '__done_fork_0': { type: 'final' } }
+    },
+    '__region_fork_1': {
+      initial: 'b',
+      states: { b: { /* ... */ }, '__done_fork_1': { type: 'final' } }
+    }
+  },
+  onDone: { target: '#join' }
+}
 
-v1 已支持线性分支的 fork/join（AND 等全部分支，OR 等首个分支），但分支是串行调度的。v2 将新增：
+// OR join：分支尾部的 out 直接指向 join，首个完成的分支胜出
+// a: { onDone: { target: '#join' } }
+```
 
-- `parallel`：编译为 XState `type: 'parallel'`，让分支真正并发运行。
-- 真正的并发 join：配合 parallel 区域与运行时事件聚合；复用现有 `logic-and` / `logic-or` 的 join 语义。
-- 更复杂的 fork/join 图形（嵌套 fork、分支共享节点、不同 join 汇合）仍需专门的分析与编译支持。
+### 8.6 后续扩展
+
+v1 已支持同层级线性分支的真正并发 fork/join（AND 等全部完成，OR 等首个完成）。仍需支持：
+
+- 嵌套 fork、分支共享节点、不同 join 汇合。
+- 分支内部包含 human/event 等待节点的图形（目前需用 subflow 封装）。
+- 更细粒度的并发取消/超时策略。
 
 ## 9. XState 映射与编译
 
@@ -1486,6 +1514,13 @@ type TemplateValue =
 5. 超时由 DO alarm 触发，发送 `TIMEOUT`，走 `out:timeout`。
 
 Demo 模式下，审批在运行面板中以弹窗模拟。
+
+实现补充：
+
+- 审批链接的 GET 确认页通过 `RunDO.describeApproval(token)` 读取事件标签（不消耗 token），
+  按钮文案随事件变化，例如 `通过` → 「确认通过」、`驳回` → 「确认驳回」。
+- Inspector 的「处理人」使用 shadcn Select，选项来自 `EMAIL_ALLOWED_RECIPIENTS`；
+  该列表由 `GET /api/me` 的 `email.allowedRecipients` 下发。未配置白名单时才回退为文本输入。
 
 ### 10.6 重试
 
@@ -2648,7 +2683,7 @@ migrations/                      # D1 迁移（仓库根目录）
 | `d3.hierarchy` 只接受树，而流程是 DAG | 跨边交叉、层次感弱于完整分层布局 | 先构造主父生成树再交给 `d3.tree`；cross edge 不参与布局；提供宽度感知 sweep；后续可新增边路由 |
 | localStorage 5MB 限制 | Demo 大数据丢失 | 容量预警、导出、限制单文档 1.5MB |
 | DO SQLite 单对象存储上限 | 超大流程无法保存 | 限制 500 节点 / 2MB 文档；超出引导拆分 |
-| 逻辑节点被误解为并发网关 | 用户预期不符 | AND/OR 多入边按 join 提示；分支串行调度在 UI/文档中说明；v2 提供真正的 parallel |
+| fork/join 图形限制 | 复杂分支无法编译 | 编译期报 `E_FANOUT_AMBIGUOUS` 并说明原因；仅支持同层级线性分支；用平行展示等待节点 |
 | 服务端动作安全（SSRF、密钥泄漏） | 安全事故 | allowlist、私网拦截、secretRef、审计日志 |
 | 邮件送达率 | 审批通知失败 | 提供站内审批与重发；记录投递状态 |
 | 长时间运行的 DO 成本 | 费用上升 | 限制并发/步数/时长；等待审批时释放 actor，仅保留快照 |
@@ -2658,7 +2693,7 @@ migrations/                      # D1 迁移（仓库根目录）
 1. **XState 6 beta 升级策略**：每次 beta 升级是否保留现有 snapshot？何时切到 stable？升级差异始终收敛在 `xstate-adapter.ts` 与 `src/client/stores`。
 2. **`xstate/durable` 采用时机**：实验 API 稳定前，RunDO 是否继续使用自研 snapshot + clock + inbox。
 3. **`@ebichu-cc/auth` 契约**：会话格式、cookie 名称、用户 ID 类型、是否支持组织/租户。
-4. **并发语义**：v1 的 fork/join 是串行调度；v2 是否引入 `parallel` 区域让分支真正并发，以及届时与现有 `logic-*` 的 UI 区分。
+4. **并发语义**：v1 已把同层级线性分支编译为 XState `parallel`（AND 等全部完成，OR 首个完成）；嵌套 fork、等待节点分支等复杂图形何时支持。
 5. **协作编辑**：是否规划多人实时协同；若需要，应尽早决定 Yjs 与 DO 的结合方式。
 6. **模型供应商**：仅 Workers AI，还是需要 OpenAI/Anthropic 等外部网关。
 7. **运行历史保留策略**：30 天是否合适；是否需要导出/归档。

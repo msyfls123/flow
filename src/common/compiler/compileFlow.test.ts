@@ -1,4 +1,4 @@
-import { createActor } from 'xstate';
+import { createActor, createAsyncLogic } from 'xstate';
 import { describe, expect, it } from 'vitest';
 import {
   createDefaultDocument,
@@ -60,6 +60,69 @@ function run(doc: FlowDocument) {
   const actor = createActor(result.machine!);
   actor.start();
   return actor.getSnapshot();
+}
+
+function waitForTerminal(actor: ReturnType<typeof createActor>) {
+  return new Promise<ReturnType<typeof actor.getSnapshot>>((resolve) => {
+    const snapshot = actor.getSnapshot();
+    if (snapshot.status !== 'active') {
+      resolve(snapshot);
+      return;
+    }
+    const subscription = actor.subscribe((next) => {
+      if (next.status !== 'active') {
+        subscription.unsubscribe();
+        resolve(next);
+      }
+    });
+  });
+}
+
+function forkJoinDoc(joinType: 'logic-and' | 'logic-or'): FlowDocument {
+  return documentWith(
+    [
+      makeNode('start', 'start'),
+      makeNode('task', 'fork', {
+        execution: { kind: 'instant', steps: [] },
+      }),
+      makeNode('task', 'a1', {
+        execution: {
+          kind: 'invoke',
+          invoke: {
+            id: 'run',
+            type: 'ai.complete',
+            config: { prompt: 'a' },
+            assignTo: 'a',
+            valueFrom: 'output.text',
+          },
+        },
+      }),
+      makeNode('task', 'b1', {
+        execution: {
+          kind: 'invoke',
+          invoke: {
+            id: 'run',
+            type: 'ai.complete',
+            config: { prompt: 'b' },
+            assignTo: 'b',
+            valueFrom: 'output.text',
+          },
+        },
+      }),
+      makeNode(joinType, 'join', { gate: { operands: [] } }),
+      makeNode('end', 'end', {
+        execution: { kind: 'final', outcome: 'success' },
+      }),
+    ],
+    [
+      makeEdge('e1', 'start', 'fork'),
+      makeEdge('e2', 'fork', 'a1'),
+      makeEdge('e3', 'fork', 'b1'),
+      makeEdge('e4', 'a1', 'join'),
+      makeEdge('e5', 'b1', 'join'),
+      makeEdge('e6', 'join', 'end', 'out:true'),
+    ],
+  );
 }
 
 describe('compileFlow', () => {
@@ -269,58 +332,153 @@ describe('compileFlow', () => {
     expect(snapshot.context.vars.b).toBe('B');
   });
 
-  it('runs only the first branch of an OR fork/join', () => {
+  it('compiles fork/join regions into XState parallel states', () => {
+    const result = compileFlow(forkJoinDoc('logic-and'));
+    expect(result.ok).toBe(true);
+    const machine = result.machine as unknown as {
+      states: Record<string, { type?: string; states?: Record<string, unknown> }>;
+    };
+    const parallel = machine.states['__fork_fork'];
+    expect(parallel?.type).toBe('parallel');
+    expect(machine.states['a1']).toBeUndefined();
+    expect(machine.states['b1']).toBeUndefined();
+  });
+
+  it('runs AND fork branches concurrently and joins after all complete', async () => {
+    const events: string[] = [];
+    const actors = {
+      'actor:a1:run': createAsyncLogic({
+        run: async () => {
+          events.push('a:start');
+          await new Promise((resolve) => setTimeout(resolve, 40));
+          events.push('a:done');
+          return { text: 'A' };
+        },
+      }),
+      'actor:b1:run': createAsyncLogic({
+        run: async () => {
+          events.push('b:start');
+          await new Promise((resolve) => setTimeout(resolve, 5));
+          events.push('b:done');
+          return { text: 'B' };
+        },
+      }),
+    };
+
+    const result = compileFlow(forkJoinDoc('logic-and'), { actors });
+    expect(result.ok).toBe(true);
+    const actor = createActor(result.machine!);
+    actor.start();
+    const snapshot = await waitForTerminal(actor);
+
+    expect(snapshot.status).toBe('done');
+    expect(events.slice(0, 2).sort()).toEqual(['a:start', 'b:start']);
+    expect(events.indexOf('b:done')).toBeLessThan(events.indexOf('a:done'));
+    expect(snapshot.context.vars.a).toBe('A');
+    expect(snapshot.context.vars.b).toBe('B');
+  });
+
+  it('continues when the first OR fork/join branch completes', async () => {
+    const actors = {
+      'actor:a1:run': createAsyncLogic({
+        run: async () => {
+          await new Promise((resolve) => setTimeout(resolve, 80));
+          return { text: 'A' };
+        },
+      }),
+      'actor:b1:run': createAsyncLogic({
+        run: async () => {
+          await new Promise((resolve) => setTimeout(resolve, 5));
+          return { text: 'B' };
+        },
+      }),
+    };
+
+    const result = compileFlow(forkJoinDoc('logic-or'), { actors });
+    expect(result.ok).toBe(true);
+    const actor = createActor(result.machine!);
+    actor.start();
+    const snapshot = await waitForTerminal(actor);
+
+    expect(snapshot.status).toBe('done');
+    expect(snapshot.context.vars.b).toBe('B');
+    expect(snapshot.context.vars.a).toBeUndefined();
+  });
+
+  it('runs subflow branches of a fork concurrently', async () => {
     const doc = documentWith(
       [
         makeNode('start', 'start'),
         makeNode('task', 'fork', {
           execution: { kind: 'instant', steps: [] },
         }),
-        makeNode('task', 'a1', {
-          execution: {
-            kind: 'instant',
-            steps: [
-              {
-                id: 's1',
-                type: 'data.set',
-                config: { value: 'A' },
-                assignTo: 'a',
-              },
-            ],
-          },
-        }),
-        makeNode('task', 'b1', {
-          execution: {
-            kind: 'instant',
-            steps: [
-              {
-                id: 's1',
-                type: 'data.set',
-                config: { value: 'B' },
-                assignTo: 'b',
-              },
-            ],
-          },
-        }),
-        makeNode('logic-or', 'join', { gate: { operands: [] } }),
+        makeNode('subflow', 'subA'),
+        makeNode('subflow', 'subB'),
+        makeNode('logic-and', 'join', { gate: { operands: [] } }),
         makeNode('end', 'end', {
           execution: { kind: 'final', outcome: 'success' },
         }),
+        makeNode('start', 'a-start', {}, 'subA'),
+        makeNode(
+          'task',
+          'a-wait',
+          {
+            execution: { kind: 'wait', wait: { kind: 'delay', durationMs: 40 } },
+          },
+          'subA',
+        ),
+        makeNode(
+          'end',
+          'a-end',
+          { execution: { kind: 'final', outcome: 'success' } },
+          'subA',
+        ),
+        makeNode('start', 'b-start', {}, 'subB'),
+        makeNode(
+          'task',
+          'b-wait',
+          {
+            execution: { kind: 'wait', wait: { kind: 'delay', durationMs: 5 } },
+          },
+          'subB',
+        ),
+        makeNode(
+          'end',
+          'b-end',
+          { execution: { kind: 'final', outcome: 'success' } },
+          'subB',
+        ),
       ],
       [
         makeEdge('e1', 'start', 'fork'),
-        makeEdge('e2', 'fork', 'a1'),
-        makeEdge('e3', 'fork', 'b1'),
-        makeEdge('e4', 'a1', 'join'),
-        makeEdge('e5', 'b1', 'join'),
+        makeEdge('e2', 'fork', 'subA'),
+        makeEdge('e3', 'fork', 'subB'),
+        makeEdge('e4', 'subA', 'join'),
+        makeEdge('e5', 'subB', 'join'),
         makeEdge('e6', 'join', 'end', 'out:true'),
+        makeEdge('e7', 'a-start', 'a-wait'),
+        makeEdge('e8', 'a-wait', 'a-end'),
+        makeEdge('e9', 'b-start', 'b-wait'),
+        makeEdge('e10', 'b-wait', 'b-end'),
       ],
     );
 
-    const snapshot = run(doc);
+    const entered: string[] = [];
+    const result = compileFlow(doc, {
+      onStateEnter: (id) => entered.push(id),
+    });
+    expect(result.ok).toBe(true);
+    const actor = createActor(result.machine!);
+    actor.start();
+    const snapshot = await waitForTerminal(actor);
+
     expect(snapshot.status).toBe('done');
-    expect(snapshot.context.vars.a).toBe('A');
-    expect(snapshot.context.vars.b).toBeUndefined();
+    // The fast subflow finishes while the slow one is still running.
+    expect(entered.indexOf('b-end')).toBeGreaterThan(-1);
+    expect(entered.indexOf('b-end')).toBeLessThan(entered.indexOf('a-end'));
+    expect(entered.indexOf('join')).toBeGreaterThan(entered.indexOf('a-end'));
+    // Generated parallel regions are not reported as flow states.
+    expect(entered.some((id) => id.startsWith('__'))).toBe(false);
   });
 
   it('uses OR as a merge point for mutually exclusive branches', () => {
@@ -394,6 +552,49 @@ describe('compileFlow', () => {
       diagnostics.some((item) => item.code === 'E_FANOUT_AMBIGUOUS'),
     ).toBe(true);
     expect(compileFlow(doc).ok).toBe(false);
+  });
+
+  it('explains why wait nodes cannot sit inside a fork branch', () => {
+    const doc = documentWith(
+      [
+        makeNode('start', 'start'),
+        makeNode('task', 'human', {
+          execution: {
+            kind: 'wait',
+            wait: {
+              kind: 'human',
+              prompt: '是否继续',
+              events: [{ name: 'CONTINUE', label: '继续' }],
+              timeoutMs: 60_000,
+            },
+          },
+        }),
+        makeNode('task', 'delay', {
+          execution: { kind: 'wait', wait: { kind: 'delay', durationMs: 40_000 } },
+        }),
+        makeNode('logic-or', 'join', { gate: { operands: [] } }),
+        makeNode('end', 'end', {
+          execution: { kind: 'final', outcome: 'success' },
+        }),
+      ],
+      [
+        makeEdge('e1', 'start', 'human'),
+        makeEdge('e2', 'start', 'delay'),
+        makeEdge('e3', 'human', 'join', 'out:event:CONTINUE'),
+        makeEdge('e4', 'delay', 'join'),
+        makeEdge('e5', 'join', 'end', 'out:false'),
+      ],
+    );
+
+    const result = compileFlow(doc);
+    expect(result.ok).toBe(false);
+    expect(
+      result.diagnostics.some(
+        (item) =>
+          item.code === 'E_FANOUT_AMBIGUOUS' &&
+          item.message.includes('等待节点'),
+      ),
+    ).toBe(true);
   });
 
   it('waits for an event and writes the event into vars', () => {

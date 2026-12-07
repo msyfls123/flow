@@ -81,6 +81,7 @@ function walkBranch(
   byId: Map<string, FlowNode>,
   headId: string,
   forkId: string,
+  forkParentId: string | undefined,
   seen: Set<string>,
 ): BranchWalk {
   const path: string[] = [];
@@ -97,6 +98,12 @@ function walkBranch(
 
     const node = byId.get(currentId);
     if (!node) return { path, error: `节点 "${currentId}" 不存在` };
+    if ((node.parentId ?? undefined) !== forkParentId) {
+      return {
+        path,
+        error: `分支节点「${node.data.label?.trim() || currentId}」与 fork 不在同一层级`,
+      };
+    }
     if (node.data.execution?.kind === 'final' || node.type === 'end') {
       return { path, error: `分支在到达 join 之前就结束了` };
     }
@@ -112,9 +119,23 @@ function walkBranch(
 
     const edges = forkEdges(doc, currentId);
     if (edges.length !== 1) {
+      const label = node.data.label?.trim() || currentId;
+      if (edges.length === 0 && node.data.execution?.kind === 'wait') {
+        const wait = node.data.execution.wait;
+        const kind =
+          wait.kind === 'human'
+            ? '人工等待'
+            : wait.kind === 'delay'
+              ? '延时'
+              : '事件等待';
+        return {
+          path,
+          error: `分支内部节点「${label}」是${kind}节点，其事件/超时出口不是普通的 out 出边，无法参与 fork/join；请改用子流程封装，或改用单个等待节点（用 timeoutMs 表达超时）`,
+        };
+      }
       return {
         path,
-        error: `分支内部节点 "${currentId}" 必须恰好有 1 条 out 出边`,
+        error: `分支内部节点「${label}」必须恰好有 1 条 out 出边`,
       };
     }
     const edge = edges[0]!;
@@ -134,10 +155,18 @@ function buildPlan(
   const edges = forkEdges(doc, fork.id);
   const branches: string[][] = [];
   const allSeen = new Set<string>([fork.id]);
+  const forkParentId = fork.parentId ?? undefined;
   let joinId: string | undefined;
 
   for (const edge of edges) {
-    const walk = walkBranch(doc, byId, edge.target, fork.id, new Set(allSeen));
+    const walk = walkBranch(
+      doc,
+      byId,
+      edge.target,
+      fork.id,
+      forkParentId,
+      new Set(allSeen),
+    );
     if (walk.error || !walk.joinId) {
       return { error: walk.error ?? '无法确定 join 节点' };
     }
@@ -158,6 +187,9 @@ function buildPlan(
   const join = byId.get(joinId);
   if (!join || !isJoinCandidate(doc, join)) {
     return { error: `"${joinId}" 不是有效的 AND/OR join` };
+  }
+  if ((join.parentId ?? undefined) !== forkParentId) {
+    return { error: `join 「${join.data.label?.trim() || joinId}」与 fork 不在同一层级` };
   }
 
   // Each branch must be a linear chain whose only incoming edge is the fork
@@ -197,19 +229,37 @@ function buildPlan(
 }
 
 /**
- * Finds simple fork → linear branches → AND/OR join regions. The compiler
- * schedules these branches deterministically; an AND join resumes only after
- * every branch finishes, while an OR join resumes after the first branch.
+ * Finds simple fork → linear branches → AND/OR join regions. Plans are
+ * compiled to XState parallel states: AND joins wait for every region, OR
+ * joins continue as soon as the first region finishes.
  */
 export function analyzeForkJoins(doc: FlowDocument): ForkJoinAnalysis {
   const byId = new Map(doc.nodes.map((node) => [node.id, node]));
   const plans: ForkJoinPlan[] = [];
   const diagnostics: Diagnostic[] = [];
+  const claimed = new Set<string>();
 
   for (const node of doc.nodes) {
     if (!isForkCandidate(doc, node)) continue;
     const result = buildPlan(doc, byId, node);
     if (result.plan) {
+      const ids = [
+        result.plan.forkId,
+        result.plan.joinId,
+        ...result.plan.branches.flat(),
+      ];
+      const conflict = ids.find((id) => claimed.has(id));
+      if (conflict) {
+        diagnostics.push({
+          code: 'E_FANOUT_AMBIGUOUS',
+          severity: 'error',
+          message: `节点 "${node.id}" 的 fork 区域与另一个 fork/join 共享节点 "${conflict}"`,
+          nodeId: node.id,
+          fix: '每个节点只能属于一个 fork 区域；请拆分连线或改用子流程',
+        });
+        continue;
+      }
+      for (const id of ids) claimed.add(id);
       plans.push(result.plan);
       continue;
     }

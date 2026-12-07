@@ -134,6 +134,26 @@ function edgeGuard(edge: FlowEdge): ((args: any) => boolean) | undefined {
 
 type Overrides = Map<string, string>;
 
+interface CompileContext {
+  overrides: Overrides;
+  /** Fork/join plans keyed by fork node id. */
+  plans: Map<string, ForkJoinPlan>;
+  /** Real flow node ids; generated regions/join states must not be reported. */
+  nodeIds: Set<string>;
+}
+
+function parallelStateId(forkId: string): string {
+  return `__fork_${forkId}`;
+}
+
+function regionStateId(forkId: string, index: number): string {
+  return `__region_${forkId}_${index}`;
+}
+
+function regionDoneId(forkId: string, index: number): string {
+  return `__done_${forkId}_${index}`;
+}
+
 function overrideFor(
   overrides: Overrides | undefined,
   nodeId: string,
@@ -515,7 +535,7 @@ function buildTaskState(
 function buildSubflowState(
   doc: FlowDocument,
   node: FlowNode,
-  overrides?: Overrides,
+  ctx: CompileContext,
 ): StateConfig {
   const children = childrenOf(doc, node.id);
   const start = children.find((child) => child.type === 'start');
@@ -523,17 +543,17 @@ function buildSubflowState(
 
   if (start) {
     state.initial = start.id;
-    state.states = buildLevel(doc, node.id, overrides);
+    state.states = buildLevel(doc, node.id, ctx);
   } else {
     state.type = 'final';
   }
 
-  const onDone = transitionsFor(doc, node.id, 'out', undefined, overrides);
+  const onDone = transitionsFor(doc, node.id, 'out', undefined, ctx.overrides);
   if (onDone.length > 0) {
     state.onDone = onDone.length === 1 ? onDone[0] : onDone;
   }
 
-  const errorTarget = firstTarget(doc, node.id, 'out:error', overrides);
+  const errorTarget = firstTarget(doc, node.id, 'out:error', ctx.overrides);
   if (errorTarget) {
     state.onError = () => ({ target: errorTarget });
   }
@@ -547,8 +567,9 @@ function buildSubflowState(
 function buildState(
   doc: FlowDocument,
   node: FlowNode,
-  overrides?: Overrides,
+  ctx: CompileContext,
 ): StateConfig {
+  const { overrides } = ctx;
   // Skipped task/subflow nodes act as pass-through states: keep the node (and
   // its config) but do not run actions, waits or children.
   if (
@@ -581,7 +602,7 @@ function buildState(
       return { type: 'final', entry: endEntry(outcome) };
     }
     case 'subflow':
-      return buildSubflowState(doc, node, overrides);
+      return buildSubflowState(doc, node, ctx);
     case 'logic-and':
     case 'logic-or':
     case 'logic-xor':
@@ -593,14 +614,70 @@ function buildState(
   }
 }
 
+function buildParallelState(
+  doc: FlowDocument,
+  plan: ForkJoinPlan,
+  ctx: CompileContext,
+): StateConfig {
+  const byId = new Map(doc.nodes.map((node) => [node.id, node]));
+  const regions: Record<string, StateConfig> = {};
+
+  for (let index = 0; index < plan.branches.length; index += 1) {
+    const branch = plan.branches[index]!;
+    const states: Record<string, StateConfig> = {};
+    for (const id of branch) {
+      const node = byId.get(id);
+      if (!node) continue;
+      states[id] = { id, ...buildState(doc, node, ctx) };
+    }
+    const doneId = regionDoneId(plan.forkId, index);
+    states[doneId] = { id: doneId, type: 'final' };
+    regions[regionStateId(plan.forkId, index)] = {
+      id: regionStateId(plan.forkId, index),
+      initial: branch[0],
+      states,
+    };
+  }
+
+  const state: StateConfig = {
+    id: parallelStateId(plan.forkId),
+    type: 'parallel',
+    states: regions,
+  };
+  if (plan.kind === 'and') {
+    // Every region must reach its final state before the join is entered.
+    state.onDone = { target: `#${plan.joinId}` };
+  }
+  // OR joins are handled by the branch tails targeting `#<joinId>` directly:
+  // the first region to finish exits the parallel state and wins the race.
+  return state;
+}
+
 function buildLevel(
   doc: FlowDocument,
-  parentId?: string,
-  overrides?: Overrides,
+  parentId: string | undefined,
+  ctx: CompileContext,
 ): Record<string, StateConfig> {
+  const byId = new Map(doc.nodes.map((node) => [node.id, node]));
+  const parent = parentId ?? undefined;
+  const levelPlans = [...ctx.plans.values()].filter(
+    (plan) => (byId.get(plan.forkId)?.parentId ?? undefined) === parent,
+  );
+  const branchIds = new Set<string>();
+  for (const plan of levelPlans) {
+    for (const branch of plan.branches) {
+      for (const id of branch) branchIds.add(id);
+    }
+  }
+
   const states: Record<string, StateConfig> = {};
   for (const node of childrenOf(doc, parentId)) {
-    states[node.id] = buildState(doc, node, overrides);
+    if (branchIds.has(node.id)) continue;
+    states[node.id] = { id: node.id, ...buildState(doc, node, ctx) };
+  }
+  for (const plan of levelPlans) {
+    const id = parallelStateId(plan.forkId);
+    states[id] = buildParallelState(doc, plan, ctx);
   }
   return states;
 }
@@ -668,45 +745,46 @@ function emptyBindings(): CompileBindings {
 function instrumentStates(
   states: Record<string, StateConfig>,
   onStateEnter: (nodeId: string) => void,
+  nodeIds: Set<string>,
 ): void {
   for (const [key, state] of Object.entries(states)) {
-    const original = state.entry as
-      | ((args: any) => unknown)
-      | undefined;
-    state.entry = (args: any) => {
-      onStateEnter(key);
-      return original ? original(args) : undefined;
-    };
+    if (nodeIds.has(key)) {
+      const original = state.entry as
+        | ((args: any) => unknown)
+        | undefined;
+      state.entry = (args: any) => {
+        onStateEnter(key);
+        return original ? original(args) : undefined;
+      };
+    }
 
     const children = state.states as
       | Record<string, StateConfig>
       | undefined;
-    if (children) instrumentStates(children, onStateEnter);
+    if (children) instrumentStates(children, onStateEnter, nodeIds);
   }
 }
 
+/**
+ * Fork nodes enter a generated parallel state. Branch tails either finish their
+ * region (AND) or jump straight to the join (OR, first region wins).
+ */
 function buildExecutionOverrides(plans: ForkJoinPlan[]): Overrides {
   const overrides: Overrides = new Map();
 
   for (const plan of plans) {
-    const first = plan.branches[0]?.[0];
-    if (!first) continue;
-    overrides.set(plan.forkId, first);
+    overrides.set(plan.forkId, parallelStateId(plan.forkId));
 
-    if (plan.kind === 'and') {
-      for (let index = 0; index < plan.branches.length - 1; index += 1) {
-        const branch = plan.branches[index]!;
-        const next = plan.branches[index + 1]?.[0];
-        const tail = branch[branch.length - 1];
-        if (tail && next) overrides.set(tail, next);
-      }
-      const last = plan.branches[plan.branches.length - 1]!;
-      const lastTail = last[last.length - 1];
-      if (lastTail) overrides.set(lastTail, plan.joinId);
-    } else {
-      const firstBranch = plan.branches[0]!;
-      const tail = firstBranch[firstBranch.length - 1];
-      if (tail) overrides.set(tail, plan.joinId);
+    for (let index = 0; index < plan.branches.length; index += 1) {
+      const branch = plan.branches[index]!;
+      const tail = branch[branch.length - 1];
+      if (!tail) continue;
+      overrides.set(
+        tail,
+        plan.kind === 'and'
+          ? regionDoneId(plan.forkId, index)
+          : `#${plan.joinId}`,
+      );
     }
   }
 
@@ -737,6 +815,11 @@ export function compileFlow(
 
   const forkJoin = analyzeForkJoins(doc);
   const overrides = buildExecutionOverrides(forkJoin.plans);
+  const ctx: CompileContext = {
+    overrides,
+    plans: new Map(forkJoin.plans.map((plan) => [plan.forkId, plan])),
+    nodeIds: new Set(doc.nodes.map((node) => node.id)),
+  };
 
   const starts = childrenOf(doc).filter((node) => node.type === 'start');
   const rootStart = starts[0];
@@ -768,7 +851,7 @@ export function compileFlow(
     initial: rootStart.id,
     context: initialContext(doc, options.initialVars),
     states: {
-      ...buildLevel(doc, undefined, overrides),
+      ...buildLevel(doc, undefined, ctx),
       ...Object.fromEntries(
         RESERVED_STATES.map((key) => [
           key,
@@ -790,6 +873,7 @@ export function compileFlow(
       instrumentStates(
         config.states as Record<string, StateConfig>,
         options.onStateEnter,
+        ctx.nodeIds,
       );
     }
     const machine = setup({ actors }).createMachine(config as any) as AnyStateMachine;
