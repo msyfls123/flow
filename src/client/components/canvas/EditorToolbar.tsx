@@ -26,6 +26,7 @@ import {
 import type { FlowNodeType } from '@/common/model';
 import { useEditorActorRef, useEditorSelector } from '@/client/stores';
 import { cn } from '@/client/lib/utils';
+import { RunHistoryButton } from './RunHistoryDrawer';
 
 const ADDABLE_NODES: Array<{ type: FlowNodeType; label: string }> = [
   { type: 'start', label: '开始' },
@@ -287,6 +288,8 @@ export function EditorToolbar({
       >
         <Save className="size-3.5" />
       </button>
+
+      {mode === 'cloud' && <RunHistoryButton />}
 
       {mode === 'demo' && (
         <>

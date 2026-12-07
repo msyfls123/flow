@@ -1,5 +1,11 @@
 import type { FlowDocument } from '@/common/model';
 import type {
+  RunIndexDetail,
+  RunIndexListInput,
+  RunIndexPage,
+  RunIndexSummary,
+} from '@/common/run/history';
+import type {
   DeleteOutcome,
   FlowVersionSummary,
   SaveOutcome,
@@ -22,6 +28,12 @@ export interface FlowDoStub {
   listVersions(userId: string): Promise<FlowVersionSummary[] | null>;
   restoreVersion(version: number, user: FlowOwner): Promise<SaveOutcome>;
   delete(userId: string): Promise<DeleteOutcome>;
+  upsertRun(summary: RunIndexSummary): Promise<void>;
+  listRuns(
+    userId: string,
+    input?: RunIndexListInput,
+  ): Promise<RunIndexPage | null>;
+  getRun(userId: string, runId: string): Promise<RunIndexDetail | null>;
 }
 
 export function flowStub(env: Env, id: string): FlowDoStub {

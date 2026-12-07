@@ -13,6 +13,8 @@ import type {
   RunWaitingEvent,
   ServerRunStatus,
 } from '@/common/run/types';
+import type { RunIndexSummary } from '@/common/run/history';
+import { flowStub } from './flows';
 import {
   createCloudActionRegistry,
   describeEmailError,
@@ -22,6 +24,8 @@ import {
 import { fileRefsForClient, stripFilesForStorage } from './assets';
 
 const APPROVAL_TTL_MS = 24 * 60 * 60 * 1000;
+const PROJECTION_MAX_VARS_BYTES = 256 * 1024;
+const PROJECTION_BATCH = 10;
 
 const TERMINAL: ServerRunStatus[] = [
   'succeeded',
@@ -131,6 +135,13 @@ interface ApprovalRow {
   expires_at: number;
 }
 
+interface ProjectionRow {
+  [key: string]: SqlStorageValue;
+  run_id: string;
+  payload: string;
+  attempts: number;
+}
+
 interface TimerRow {
   [key: string]: SqlStorageValue;
   id: string;
@@ -150,6 +161,7 @@ export class RunDO extends DurableObject<Env> {
   private timerSeq = 0;
   private approvalsInFlight: Promise<void> | null = null;
   private actorInit: Promise<void> | null = null;
+  private projectionFlush: Promise<void> | null = null;
 
   private readonly clock = {
     now: () => Date.now(),
@@ -214,6 +226,12 @@ export class RunDO extends DurableObject<Env> {
         due_at INTEGER NOT NULL,
         event TEXT NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS run_projection (
+        run_id TEXT PRIMARY KEY,
+        payload TEXT NOT NULL,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        next_attempt_at INTEGER NOT NULL
+      );
     `);
   }
 
@@ -228,6 +246,128 @@ export class RunDO extends DurableObject<Env> {
     this.runId = row.id;
     this.doc = JSON.parse(row.flow_doc) as FlowDocument;
     this.visited = new Set(JSON.parse(row.visited) as string[]);
+  }
+
+  private baseProjection(
+    row: RunRow,
+    status: ServerRunStatus,
+    extra: Partial<RunIndexSummary> = {},
+  ): RunIndexSummary {
+    return {
+      runId: row.id,
+      flowId: row.flow_id,
+      flowVersion: row.flow_version,
+      ownerId: row.owner_id,
+      status,
+      startedAt: row.started_at,
+      ...extra,
+    };
+  }
+
+  private finishProjection(
+    row: RunRow,
+    status: ServerRunStatus,
+    context: {
+      vars?: Record<string, unknown>;
+      meta?: { outcome?: 'success' | 'failure'; errorNodeId?: string };
+    },
+    value: unknown,
+    finishedAt: number | null,
+    error: string | null,
+  ): RunIndexSummary {
+    const leaves = collectLeafStateIds(value);
+    const endNodeId =
+      context.meta?.errorNodeId ??
+      leaves[0] ??
+      [...this.visited].pop() ??
+      undefined;
+    const endNode = endNodeId
+      ? this.doc?.nodes.find((node) => node.id === endNodeId)
+      : undefined;
+    const sanitized = stripFilesForStorage(
+      context.vars ?? {},
+    ) as Record<string, unknown>;
+    const serialized = JSON.stringify(sanitized);
+    const varsTruncated = serialized.length > PROJECTION_MAX_VARS_BYTES;
+
+    return this.baseProjection(row, status, {
+      outcome: context.meta?.outcome,
+      finishedAt: finishedAt ?? Date.now(),
+      endNodeId,
+      endNodeLabel: endNode?.data.label?.trim() || endNodeId,
+      error: error ?? undefined,
+      vars: varsTruncated ? undefined : sanitized,
+      varsTruncated,
+    });
+  }
+
+  private project(summary: RunIndexSummary): void {
+    const now = Date.now();
+    this.ctx.storage.sql.exec(
+      `INSERT INTO run_projection (run_id, payload, attempts, next_attempt_at)
+       VALUES (?, ?, 0, ?)
+       ON CONFLICT(run_id) DO UPDATE SET
+         payload = excluded.payload,
+         attempts = 0,
+         next_attempt_at = excluded.next_attempt_at`,
+      summary.runId,
+      JSON.stringify(summary),
+      now,
+    );
+    this.scheduleAlarm();
+    void this.flushProjections();
+  }
+
+  private flushProjections(): Promise<void> {
+    if (!this.projectionFlush) {
+      this.projectionFlush = this.drainProjections().finally(() => {
+        this.projectionFlush = null;
+      });
+    }
+    return this.projectionFlush;
+  }
+
+  private async drainProjections(): Promise<void> {
+    for (;;) {
+      const rows = this.ctx.storage.sql
+        .exec<ProjectionRow>(
+          `SELECT run_id, payload, attempts FROM run_projection
+           WHERE next_attempt_at <= ? ORDER BY next_attempt_at LIMIT ?`,
+          Date.now(),
+          PROJECTION_BATCH,
+        )
+        .toArray();
+      if (rows.length === 0) {
+        this.scheduleAlarm();
+        return;
+      }
+
+      for (const row of rows) {
+        try {
+          const summary = JSON.parse(row.payload) as RunIndexSummary;
+          await flowStub(this.env, summary.flowId).upsertRun(summary);
+          this.ctx.storage.sql.exec(
+            'DELETE FROM run_projection WHERE run_id = ?',
+            row.run_id,
+          );
+        } catch (error) {
+          const attempts = row.attempts + 1;
+          const delay = Math.min(
+            60_000 * 2 ** Math.min(attempts, 6),
+            3_600_000,
+          );
+          this.ctx.storage.sql.exec(
+            'UPDATE run_projection SET attempts = ?, next_attempt_at = ? WHERE run_id = ?',
+            attempts,
+            Date.now() + delay,
+            row.run_id,
+          );
+          console.error('run: FlowDO run projection failed', error);
+          this.scheduleAlarm();
+          return;
+        }
+      }
+    }
   }
 
   async start(input: RunStartInput): Promise<RunStateView> {
@@ -260,6 +400,7 @@ export class RunDO extends DurableObject<Env> {
     );
     this.bind(this.readRun()!);
     this.appendEvent('status', '开始运行');
+    this.project(this.baseProjection(this.readRun()!, 'running'));
     await this.ensureActor();
     return this.getState();
   }
@@ -387,6 +528,26 @@ export class RunDO extends DurableObject<Env> {
     );
 
     if (status !== row.status) {
+      if (status === 'waiting') {
+        this.project(this.baseProjection(row, 'waiting'));
+      } else if (isTerminal(status)) {
+        this.project(
+          this.finishProjection(
+            row,
+            status,
+            context as {
+              vars?: Record<string, unknown>;
+              meta?: {
+                outcome?: 'success' | 'failure';
+                errorNodeId?: string;
+              };
+            },
+            snapshot.value,
+            finishedAt,
+            error,
+          ),
+        );
+      }
       this.appendEvent('status', statusText(status, context.meta ?? {}));
       // Action/invoke failures never populate `snapshot.error`; the message is
       // stored in `context.vars.error` by the error entry action.
@@ -426,12 +587,23 @@ export class RunDO extends DurableObject<Env> {
 
   private fail(code: string, message: string): void {
     this.appendEvent('error', message, undefined, { code });
+    const failedAt = Date.now();
     this.ctx.storage.sql.exec(
       `UPDATE run SET status = 'failed', error = ?, finished_at = ? WHERE id = ?`,
       message,
-      Date.now(),
+      failedAt,
       this.runId,
     );
+    const row = this.readRun();
+    if (row) {
+      const context = JSON.parse(row.context) as {
+        vars?: Record<string, unknown>;
+        meta?: { outcome?: 'success' | 'failure'; errorNodeId?: string };
+      };
+      this.project(
+        this.finishProjection(row, 'failed', context, undefined, failedAt, message),
+      );
+    }
   }
 
   private async ensureApprovals(value: unknown): Promise<void> {
@@ -734,15 +906,46 @@ export class RunDO extends DurableObject<Env> {
     this.bind(row);
     if (isTerminal(row.status)) return this.getState();
 
+    const actorSnapshot = this.actor?.getSnapshot() as
+      | {
+          context?: {
+            vars?: Record<string, unknown>;
+            meta?: { outcome?: 'success' | 'failure'; errorNodeId?: string };
+          };
+          value?: unknown;
+        }
+      | undefined;
+    const fallbackContext = JSON.parse(row.context) as {
+      vars?: Record<string, unknown>;
+      meta?: { outcome?: 'success' | 'failure'; errorNodeId?: string };
+    };
+    const context = actorSnapshot?.context ?? fallbackContext;
+    const value =
+      actorSnapshot?.value ??
+      (row.snapshot
+        ? (JSON.parse(row.snapshot) as { value?: unknown }).value
+        : undefined);
+    const cancelledAt = Date.now();
+
     this.actor?.stop();
     this.actor = null;
     this.clearAllTimers();
     this.ctx.storage.sql.exec(
       `UPDATE run SET status = 'cancelled', finished_at = ? WHERE id = ?`,
-      Date.now(),
+      cancelledAt,
       row.id,
     );
     this.appendEvent('status', '运行已取消');
+    this.project(
+      this.finishProjection(
+        row,
+        'cancelled',
+        context,
+        value,
+        cancelledAt,
+        row.error,
+      ),
+    );
     return this.getState();
   }
 
@@ -872,21 +1075,35 @@ export class RunDO extends DurableObject<Env> {
 
   private scheduleAlarm(): void {
     if (!this.runId) return;
-    const next = this.ctx.storage.sql
+    const nextTimer = this.ctx.storage.sql
       .exec<{ due: number | null }>(
         'SELECT MIN(due_at) AS due FROM timer WHERE run_id = ?',
         this.runId,
       )
       .toArray()[0]?.due;
-    if (next != null) {
-      void this.ctx.storage.setAlarm(Math.max(next, Date.now()));
+    const nextProjection = this.ctx.storage.sql
+      .exec<{ due: number | null }>(
+        'SELECT MIN(next_attempt_at) AS due FROM run_projection',
+      )
+      .toArray()[0]?.due;
+    const candidates = [nextTimer, nextProjection].filter(
+      (value): value is number => value != null,
+    );
+    if (candidates.length > 0) {
+      void this.ctx.storage.setAlarm(
+        Math.max(Math.min(...candidates), Date.now()),
+      );
     }
   }
 
   async alarm(): Promise<void> {
     const row = this.readRun();
-    if (!row || isTerminal(row.status)) return;
-    this.bind(row);
+    if (row) this.bind(row);
+    await this.flushProjections();
+    if (!row || isTerminal(row.status)) {
+      this.scheduleAlarm();
+      return;
+    }
     await this.ensureActor();
     const now = Date.now();
     const due = this.ctx.storage.sql

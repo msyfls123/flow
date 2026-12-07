@@ -1861,7 +1861,71 @@ END;
 - 列表分页使用 `(updated_at, id)` 游标（base64），避免深分页。
 - 软删除：`deleted_at` 非空；定期清理。
 
-### 11.6 R2 键布局
+### 11.6 运行历史（run_index）
+
+运行历史是「索引 + 最终结果快照」，不是 RunDO 的实时镜像。
+FlowDO 只持有可列表化的元数据，实时过程仍以 RunDO 为准。
+
+**表结构**（在 FlowDO 的 `migrate()` 中创建）
+
+```sql
+CREATE TABLE IF NOT EXISTS run_index (
+  run_id          TEXT PRIMARY KEY,
+  flow_id         TEXT NOT NULL,
+  flow_version    INTEGER NOT NULL,
+  owner_id        TEXT NOT NULL,
+  status          TEXT NOT NULL,
+  outcome         TEXT,
+  started_at      INTEGER NOT NULL,
+  finished_at     INTEGER,
+  end_node_id     TEXT,
+  end_node_label  TEXT,
+  error           TEXT,
+  vars_json       TEXT,
+  vars_truncated  INTEGER NOT NULL DEFAULT 0,
+  created_at      INTEGER NOT NULL,
+  updated_at      INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_run_index_started
+  ON run_index (owner_id, started_at DESC, run_id DESC);
+```
+
+`status` 取值：`running` / `waiting` / `succeeded` / `failed` / `cancelled` /
+`timed_out`。`outcome` 为 `success` / `failure` / `cancelled` 等聚合结论。
+
+**稀疏投影策略（避免写放大）**
+
+RunDO 每次运行最多向 FlowDO 投影 2～3 次，**绝不在 `onSnapshot` 中逐帧写入**：
+
+| 时机 | 写入内容 |
+| --- | --- |
+| `start` | `status=running`、`started_at` |
+| 首次进入 `waiting` | 仅更新 `status=waiting` |
+| 终态 | `status`、`finished_at`、`outcome`、`end_node_*`、`error`、最终 vars |
+
+**可靠性**
+
+- RunDO 侧维护 `run_projection` outbox 表（`run_id, payload, attempts, next_attempt_at`）。
+  每次投影先落到自己的 SQLite，再由 `flushProjections()` 推送 FlowDO：
+  成功即删除 outbox，失败按指数退避写入 `next_attempt_at` 并由 `alarm()` 重试。
+  `scheduleAlarm()` 同时考虑 timer 与 `run_projection` 的最早到期时间。
+- FlowDO 侧 `upsertRun()` 幂等，且**终态不会被非终态覆盖**（防止 `succeeded` 回退成
+  `waiting`）。
+- 投影失败不影响运行的正常推进与最终结果。
+
+**保留策略**：按 `started_at DESC` 每个流程保留最近 `RUN_RETENTION = 200` 条，超出部分
+以 `DELETE ... LIMIT -1 OFFSET ?` 删除。
+
+**详情 vars**：入库前先 `stripFilesForStorage()` 剔除 `File` 对象；序列化后超过 256KB
+则置 `vars_truncated = 1` 且不保存 vars，避免单行过大。
+
+**前端**：工具栏「运行历史」按钮打开 shadcn Drawer（基于 `@base-ui/react/dialog`），
+列表按 `(started_at, run_id)` keyset 翻页；点击单条展示开始/结束时间、最终变量、
+最终停止节点名与成功状态。列表中存在 `running` / `waiting` 记录时，Drawer 会叠加
+RunDO 的实时状态。
+
+### 11.7 R2 键布局
 
 | 前缀 | 用途 |
 | --- | --- |
@@ -1876,7 +1940,7 @@ END;
 - 上传通过 `POST /api/flows/:id/assets`（multipart，单文件 ≤ 25MB）；key 由服务端生成，禁止客户端任意指定前缀。
 - 生命周期规则：运行附件默认保留 30 天。
 
-### 11.7 API 设计
+### 11.8 API 设计
 
 所有接口返回 JSON；错误格式统一：
 
@@ -1902,6 +1966,8 @@ END;
 | `POST` | `/api/flows/:id/versions/:version/restore` | 是 | 恢复版本 |
 | `POST` | `/api/flows/:id/assets` | 是 | 上传资产到 R2 |
 | `GET` | `/api/assets?key=` | 是 | 鉴权读取 R2 对象 |
+| `GET` | `/api/flows/:id/runs?cursor=&limit=` | 是 | 运行历史列表（keyset 分页，≤100/页） |
+| `GET` | `/api/flows/:id/runs/:runId` | 是 | 单条运行历史详情（含最终 vars） |
 | `POST` | `/api/runs` | 是 | 启动运行 |
 | `GET` | `/api/runs/:id` | 是 | 运行详情 + 事件 |
 | `POST` | `/api/runs/:id/events` | 是 | 发送事件 |
@@ -1921,7 +1987,7 @@ Astro 端点要求：
 > `doc + baseVersion`，这样即使自动保存尚未 flush，运行也会使用编辑器中的
 > 最新文档（仍以 FlowDO 的 ownership 为准）。
 
-### 11.8 一致性与冲突
+### 11.9 一致性与冲突
 
 - **文档事实来源**：FlowDO。`PUT /api/flows/:id` 成功写入 DO 后才返回成功。
 - **D1 投影**：FlowDO 在同一事务中写 `sync_outbox`，请求尾部立即尝试 upsert D1；
@@ -1934,7 +2000,7 @@ Astro 端点要求：
   焦点/可见时重新拉取，避免展示已删除的旧条目。
 - **版本恢复**：从 `flow_version` 读取，生成新版本（版本号递增，不覆盖历史）。
 
-### 11.9 迁移
+### 11.10 迁移
 
 - `FlowDocument.schemaVersion` 从 1 开始；升级在客户端加载时执行纯函数迁移。
 - Demo localStorage 与 Cloud 使用同一迁移链。

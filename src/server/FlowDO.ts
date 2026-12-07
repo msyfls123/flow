@@ -3,6 +3,14 @@ import {
   sanitizeDocumentForStorage,
   type FlowDocument,
 } from '@/common/model';
+import type {
+  RunIndexDetail,
+  RunIndexItem,
+  RunIndexListInput,
+  RunIndexPage,
+  RunIndexSummary,
+} from '@/common/run/history';
+import type { ServerRunStatus } from '@/common/run/types';
 import {
   buildFlowIndexRecord,
   softDeleteFlowIndex,
@@ -11,6 +19,7 @@ import {
 } from './d1';
 
 const VERSION_RETENTION = 20;
+const RUN_RETENTION = 200;
 const OUTBOX_BATCH = 20;
 
 export interface SaveResult {
@@ -67,6 +76,21 @@ interface OutboxRow {
   attempts: number;
 }
 
+interface RunIndexRow {
+  [key: string]: SqlStorageValue;
+  run_id: string;
+  flow_version: number;
+  status: string;
+  outcome: string | null;
+  started_at: number;
+  finished_at: number | null;
+  end_node_id: string | null;
+  end_node_label: string | null;
+  error: string | null;
+  vars_json: string | null;
+  vars_truncated: number;
+}
+
 /**
  * One Durable Object per flow. It owns the authoritative document and its
  * version history in local SQLite, and projects rebuildable list metadata into
@@ -108,6 +132,25 @@ export class FlowDO extends DurableObject<Env> {
         next_attempt_at INTEGER NOT NULL,
         created_at INTEGER NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS run_index (
+        run_id TEXT PRIMARY KEY,
+        flow_id TEXT NOT NULL,
+        flow_version INTEGER NOT NULL,
+        owner_id TEXT NOT NULL,
+        status TEXT NOT NULL,
+        outcome TEXT,
+        started_at INTEGER NOT NULL,
+        finished_at INTEGER,
+        end_node_id TEXT,
+        end_node_label TEXT,
+        error TEXT,
+        vars_json TEXT,
+        vars_truncated INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_run_index_started
+        ON run_index (started_at DESC, run_id DESC);
     `);
   }
 
@@ -124,6 +167,141 @@ export class FlowDO extends DurableObject<Env> {
     const row = this.readFlow();
     if (!row || row.owner_id !== userId) return null;
     return JSON.parse(row.doc) as FlowDocument;
+  }
+
+  /** Idempotent projection from RunDO. Terminal rows are never downgraded. */
+  async upsertRun(summary: RunIndexSummary): Promise<void> {
+    const existing = this.ctx.storage.sql
+      .exec<{ status: string }>(
+        'SELECT status FROM run_index WHERE run_id = ?',
+        summary.runId,
+      )
+      .toArray()[0];
+    if (existing && isTerminalStatus(existing.status) && !isTerminalStatus(summary.status)) {
+      return;
+    }
+
+    const now = Date.now();
+    const varsJson = summary.vars ? JSON.stringify(summary.vars) : null;
+    this.ctx.storage.sql.exec(
+      `INSERT INTO run_index (
+         run_id, flow_id, flow_version, owner_id, status, outcome,
+         started_at, finished_at, end_node_id, end_node_label, error,
+         vars_json, vars_truncated, created_at, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(run_id) DO UPDATE SET
+         status = excluded.status,
+         outcome = excluded.outcome,
+         finished_at = excluded.finished_at,
+         end_node_id = excluded.end_node_id,
+         end_node_label = excluded.end_node_label,
+         error = excluded.error,
+         vars_json = excluded.vars_json,
+         vars_truncated = excluded.vars_truncated,
+         updated_at = excluded.updated_at`,
+      summary.runId,
+      summary.flowId,
+      summary.flowVersion,
+      summary.ownerId,
+      summary.status,
+      summary.outcome ?? null,
+      summary.startedAt,
+      summary.finishedAt ?? null,
+      summary.endNodeId ?? null,
+      summary.endNodeLabel ?? null,
+      summary.error ?? null,
+      varsJson,
+      summary.varsTruncated ? 1 : 0,
+      now,
+      now,
+    );
+
+    this.ctx.storage.sql.exec(
+      `DELETE FROM run_index WHERE run_id IN (
+         SELECT run_id FROM run_index
+         ORDER BY started_at DESC, run_id DESC
+         LIMIT -1 OFFSET ?
+       )`,
+      RUN_RETENTION,
+    );
+  }
+
+  async listRuns(
+    userId: string,
+    input: RunIndexListInput = {},
+  ): Promise<RunIndexPage | null> {
+    const flow = this.readFlow();
+    if (!flow || flow.owner_id !== userId) return null;
+
+    const limit = Math.min(100, Math.max(1, input.limit ?? 20));
+    const cursor = parseRunCursor(input.cursor);
+    const rows = cursor
+      ? this.ctx.storage.sql
+          .exec<RunIndexRow>(
+            `SELECT run_id, flow_version, status, outcome, started_at,
+                    finished_at, end_node_id, end_node_label, error,
+                    vars_json, vars_truncated
+             FROM run_index
+             WHERE flow_id = ?
+               AND (started_at < ? OR (started_at = ? AND run_id < ?))
+             ORDER BY started_at DESC, run_id DESC
+             LIMIT ?`,
+            flow.id,
+            cursor.startedAt,
+            cursor.startedAt,
+            cursor.runId,
+            limit + 1,
+          )
+          .toArray()
+      : this.ctx.storage.sql
+          .exec<RunIndexRow>(
+            `SELECT run_id, flow_version, status, outcome, started_at,
+                    finished_at, end_node_id, end_node_label, error,
+                    vars_json, vars_truncated
+             FROM run_index
+             WHERE flow_id = ?
+             ORDER BY started_at DESC, run_id DESC
+             LIMIT ?`,
+            flow.id,
+            limit + 1,
+          )
+          .toArray();
+
+    const hasMore = rows.length > limit;
+    const pageRows = hasMore ? rows.slice(0, limit) : rows;
+    const last = pageRows[pageRows.length - 1];
+    return {
+      items: pageRows.map(toRunIndexItem),
+      nextCursor:
+        hasMore && last
+          ? `${last.started_at}|${last.run_id}`
+          : undefined,
+    };
+  }
+
+  async getRun(
+    userId: string,
+    runId: string,
+  ): Promise<RunIndexDetail | null> {
+    const flow = this.readFlow();
+    if (!flow || flow.owner_id !== userId) return null;
+    const row = this.ctx.storage.sql
+      .exec<RunIndexRow>(
+        `SELECT run_id, flow_version, status, outcome, started_at,
+                finished_at, end_node_id, end_node_label, error,
+                vars_json, vars_truncated
+         FROM run_index WHERE flow_id = ? AND run_id = ?`,
+        flow.id,
+        runId,
+      )
+      .toArray()[0];
+    if (!row) return null;
+    return {
+      ...toRunIndexItem(row),
+      vars: row.vars_json
+        ? (JSON.parse(row.vars_json) as Record<string, unknown>)
+        : undefined,
+    };
   }
 
   async saveDoc(
@@ -348,4 +526,43 @@ export class FlowDO extends DurableObject<Env> {
   async alarm(): Promise<void> {
     await this.flushOutbox();
   }
+}
+
+const TERMINAL_RUN_STATUSES = new Set<string>([
+  'succeeded',
+  'failed',
+  'cancelled',
+  'timed_out',
+]);
+
+function isTerminalStatus(status: string): boolean {
+  return TERMINAL_RUN_STATUSES.has(status);
+}
+
+function parseRunCursor(
+  cursor?: string,
+): { startedAt: number; runId: string } | null {
+  if (!cursor) return null;
+  const [startedAt, runId] = cursor.split('|');
+  const value = Number(startedAt);
+  if (!runId || !Number.isFinite(value)) return null;
+  return { startedAt: value, runId };
+}
+
+function toRunIndexItem(row: RunIndexRow): RunIndexItem {
+  return {
+    runId: row.run_id,
+    flowVersion: row.flow_version,
+    status: row.status as ServerRunStatus,
+    outcome:
+      row.outcome === 'success' || row.outcome === 'failure'
+        ? row.outcome
+        : undefined,
+    startedAt: row.started_at,
+    finishedAt: row.finished_at ?? undefined,
+    endNodeId: row.end_node_id ?? undefined,
+    endNodeLabel: row.end_node_label ?? undefined,
+    error: row.error ?? undefined,
+    varsTruncated: Boolean(row.vars_truncated),
+  };
 }
