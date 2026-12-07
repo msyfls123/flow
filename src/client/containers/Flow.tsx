@@ -255,7 +255,7 @@ export function Flow({
       const key = event.key.toLowerCase();
       if (key === 's') {
         event.preventDefault();
-        actorRef.send({ type: 'FLUSH_SAVE' });
+        actorRef.send({ type: 'FLUSH_SAVE', urgent: true });
         return;
       }
       // Undo/redo are document edits; the run panel holds the edit lock.

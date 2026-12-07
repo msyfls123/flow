@@ -210,6 +210,35 @@ describe('chunked save scheduler', () => {
     await advance(30_000);
     expect(save).toHaveBeenCalledTimes(2);
   });
+  it('saves pending edits right after an in-flight save when manual save is requested', async () => {
+    const resolvers: Array<(doc: FlowDocument) => void> = [];
+    const save = vi.fn(
+      (doc: FlowDocument, _expectedVersion: number) =>
+        new Promise<FlowDocument>((resolve) => {
+          resolvers.push((saved) => resolve(saved));
+        }),
+    );
+    const scheduler = createChunkedSaveScheduler({
+      save,
+      onSaved: () => {},
+      onError: () => {},
+    });
+
+    scheduler.schedule(makeDoc(1, 'first'));
+    await advance(30_000);
+    expect(save).toHaveBeenCalledTimes(1);
+
+    scheduler.schedule(makeDoc(1, 'second'));
+    scheduler.flush(true);
+
+    resolvers[0]?.({ ...makeDoc(2, 'first'), version: 2 });
+    await flushMicrotasks();
+
+    // The second write starts without waiting for the next 30s chunk.
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(save.mock.calls[1][0].meta.title).toBe('second');
+    expect(save.mock.calls[1][1]).toBe(2);
+  });
 });
 
 describe('debounced save scheduler', () => {

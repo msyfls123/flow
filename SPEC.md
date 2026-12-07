@@ -1637,8 +1637,7 @@ export interface FlowRepository {
   跳过本次保存，保留最新文档进入下一个 chunk。
 - 下一个 chunk 提交次数回落到阈值以内时保存；保存完成后开启新的 30s chunk。
 - 连续 **5 分钟** 每个 chunk 都超过阈值时立即强制保存一次。
-- 手动保存同样计入 chunk；在低频 chunk 中立即保存并重置 chunk，在高频 chunk
-  中则延后到下一个静默 chunk。
+- 手动保存（工具栏「立即保存」/ `Ctrl/Cmd + S`）以 `urgent` 提交：无论当前 chunk 提交量多少都立即保存；若已有保存在途，则在当前写入完成后立即写入最新文档，不再等待下一个 chunk。
 - `beforeunload` / 卸载时的保存标记为 `urgent`，绕过节流立即写入；demo 的
   localStorage 仍保持 600ms debounce（本地写入不增加服务器压力）。
 - UI 状态：编辑后先显示「未保存」，只有调度器真正发出保存请求时才切为

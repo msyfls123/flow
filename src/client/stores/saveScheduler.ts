@@ -96,6 +96,8 @@ interface SchedulerState {
   chunkStartedAt: number;
   overSince?: number;
   lastVersion?: number;
+  /** A manual save was requested while a write was in flight. */
+  pendingUrgent?: boolean;
 }
 
 type SchedulerEvent =
@@ -165,6 +167,7 @@ export function createChunkedSaveScheduler({
         saving: true,
         chunkActive: false,
         chunkStartedAt: 0,
+        pendingUrgent: false,
       },
       effects: [
         { type: 'stop-timer' },
@@ -200,10 +203,13 @@ export function createChunkedSaveScheduler({
 
       case 'flush': {
         if (!state.pending) return { state, effects: [] };
-        const next = { ...state, submits: state.submits + 1 };
+        const next = {
+          ...state,
+          submits: state.submits + 1,
+          pendingUrgent: state.pendingUrgent || Boolean(event.urgent),
+        };
         if (state.saving) {
-          // The in-flight save will start the next chunk; this request is
-          // counted there and saved at its boundary.
+          // Save the pending document as soon as the in-flight write finishes.
           return { state: next, effects: [] };
         }
         if (event.urgent || next.submits <= threshold) {
@@ -222,6 +228,7 @@ export function createChunkedSaveScheduler({
               chunkActive: false,
               chunkStartedAt: 0,
               overSince: undefined,
+              pendingUrgent: false,
             },
             effects: [],
           };
@@ -249,20 +256,45 @@ export function createChunkedSaveScheduler({
 
       case 'saved': {
         const hasMore = Boolean(state.pending) || state.submits > 0;
-        const next: SchedulerState = {
+        const effects: Effect[] = [
+          { type: 'notify-saved', saved: event.saved, pending: hasMore },
+        ];
+        const base: SchedulerState = {
           ...state,
           saving: false,
           lastVersion: event.saved.version,
           overSince: undefined,
-          chunkActive: hasMore,
-          chunkStartedAt: hasMore ? event.at : 0,
-          submits: hasMore ? state.submits : 0,
         };
-        const effects: Effect[] = [
-          { type: 'notify-saved', saved: event.saved, pending: hasMore },
-        ];
-        if (hasMore) effects.push({ type: 'start-timer' });
-        return { state: next, effects };
+
+        if (hasMore && state.pendingUrgent && state.pending) {
+          // A manual save was requested during the in-flight write: start the
+          // next save immediately instead of waiting for the next chunk.
+          const step = beginSave({ ...base, pendingUrgent: false });
+          return { state: step.state, effects: [...effects, ...step.effects] };
+        }
+
+        if (hasMore) {
+          effects.push({ type: 'start-timer' });
+          return {
+            state: {
+              ...base,
+              chunkActive: true,
+              chunkStartedAt: event.at,
+            },
+            effects,
+          };
+        }
+
+        return {
+          state: {
+            ...base,
+            chunkActive: false,
+            chunkStartedAt: 0,
+            submits: 0,
+            pendingUrgent: false,
+          },
+          effects,
+        };
       }
 
       case 'failed': {
@@ -272,6 +304,7 @@ export function createChunkedSaveScheduler({
           pending: state.pending ?? event.doc,
           chunkActive: true,
           chunkStartedAt: event.at,
+          pendingUrgent: false,
         };
         return {
           state: next,

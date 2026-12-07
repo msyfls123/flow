@@ -283,7 +283,7 @@ export function EditorToolbar({
         className={iconButtonClass}
         aria-label="立即保存"
         title="立即保存 (Ctrl/Cmd+S)"
-        onClick={() => actorRef.send({ type: 'FLUSH_SAVE' })}
+        onClick={() => actorRef.send({ type: 'FLUSH_SAVE', urgent: true })}
       >
         <Save className="size-3.5" />
       </button>
