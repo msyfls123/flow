@@ -22,6 +22,14 @@ import {
   TabsList,
   TabsTrigger,
 } from '@/client/components/ui/tabs';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/client/components/ui/select';
+import { loadAllowedRecipients } from '@/client/lib/emailRecipients';
 import { AssignmentFields } from './AssignmentFields';
 import { VarsInput } from './VarsInput';
 import { formatBytes, type FileRef } from '@/common/model';
@@ -38,6 +46,9 @@ const fieldClass =
 const smallFieldClass =
   'w-full rounded border border-border bg-background px-1.5 py-1 text-[11px] outline-none focus:border-ring';
 const labelClass = 'mb-1 block text-[11px] font-medium text-muted-foreground';
+
+/** Sentinel value for "no assignee, use the first allowed recipient". */
+const ASSIGNEE_DEFAULT = '__default__';
 
 function literalText(value: unknown): string {
   if (value === undefined) return '';
@@ -801,6 +812,19 @@ function WaitEditor({
 }) {
   const wait = execution.wait;
 
+  const [recipients, setRecipients] = useState<string[]>([]);
+  useEffect(() => {
+    if (wait.kind !== 'human') return;
+    if (getFlowRepository().mode !== 'cloud') return;
+    let cancelled = false;
+    void loadAllowedRecipients().then((list) => {
+      if (!cancelled) setRecipients(list);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [wait.kind]);
+
   const changeWait = (next: WaitSpec) =>
     onChange({ ...execution, wait: next });
 
@@ -879,17 +903,58 @@ function WaitEditor({
               </div>
               <div>
                 <div className={labelClass}>处理人</div>
-                <VarsInput
-                  mode="template"
-                  ariaLabel="处理人"
-                  value={wait.assignee ?? ''}
-                  onChange={(next) =>
-                    changeWait({
-                      ...wait,
-                      assignee: next || undefined,
-                    })
-                  }
-                />
+                {recipients.length > 0 ? (
+                  <Select
+                    value={wait.assignee || ASSIGNEE_DEFAULT}
+                    onValueChange={(value) =>
+                      changeWait({
+                        ...wait,
+                        assignee:
+                          value && value !== ASSIGNEE_DEFAULT
+                            ? value
+                            : undefined,
+                      })
+                    }
+                  >
+                    <SelectTrigger aria-label="处理人">
+                      <SelectValue>
+                        {(value) =>
+                          value === ASSIGNEE_DEFAULT
+                            ? '默认（首个允许地址）'
+                            : String(value)
+                        }
+                      </SelectValue>
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value={ASSIGNEE_DEFAULT}>
+                        默认（首个允许地址）
+                      </SelectItem>
+                      {recipients.map((email) => (
+                        <SelectItem key={email} value={email}>
+                          {email}
+                        </SelectItem>
+                      ))}
+                      {wait.assignee &&
+                        !recipients.includes(wait.assignee) && (
+                          <SelectItem value={wait.assignee}>
+                            {wait.assignee}（不在白名单，将重定向）
+                          </SelectItem>
+                        )}
+                    </SelectContent>
+                  </Select>
+                ) : (
+                  <VarsInput
+                    mode="template"
+                    ariaLabel="处理人"
+                    value={wait.assignee ?? ''}
+                    onChange={(next) =>
+                      changeWait({
+                        ...wait,
+                        assignee: next || undefined,
+                      })
+                    }
+                  />
+                )}
               </div>
             </>
           )}

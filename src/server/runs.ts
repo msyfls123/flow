@@ -10,6 +10,18 @@ export interface RunDoStub {
   getState(ownerId?: string): Promise<RunStateView>;
   sendEvent(input: RunEventInput): Promise<RunEventResult>;
   cancel(ownerId: string): Promise<RunStateView>;
+  describeApproval(
+    token: string,
+  ): Promise<
+    | {
+        ok: true;
+        eventName: string;
+        eventLabel?: string;
+        nodeLabel?: string;
+        expiresAt: number;
+      }
+    | { ok: false; code: string; message: string }
+  >;
   handleApproval(
     token: string,
   ): Promise<

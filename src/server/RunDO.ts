@@ -949,6 +949,55 @@ export class RunDO extends DurableObject<Env> {
     return this.getState();
   }
 
+  async describeApproval(
+    token: string,
+  ): Promise<
+    | {
+        ok: true;
+        eventName: string;
+        eventLabel?: string;
+        nodeLabel?: string;
+        expiresAt: number;
+      }
+    | { ok: false; code: string; message: string }
+  > {
+    const row = this.readRun();
+    if (!row) return { ok: false, code: 'RUN_NOT_FOUND', message: '运行不存在' };
+    this.bind(row);
+
+    const tokenHash = await sha256Hex(token);
+    const approval = this.ctx.storage.sql
+      .exec<ApprovalRow & { status: string }>(
+        `SELECT node_id, event_name, nonce, expires_at, status
+         FROM approval WHERE run_id = ? AND token_hash = ? LIMIT 1`,
+        row.id,
+        tokenHash,
+      )
+      .toArray()[0];
+    if (!approval) {
+      return { ok: false, code: 'INVALID_APPROVAL', message: '审批链接无效' };
+    }
+    if (approval.status !== 'pending' || approval.expires_at <= Date.now()) {
+      return { ok: false, code: 'APPROVAL_EXPIRED', message: '审批链接已失效' };
+    }
+
+    const node = this.doc?.nodes.find((item) => item.id === approval.node_id);
+    const execution = node?.data.execution;
+    const event =
+      execution?.kind === 'wait' && execution.wait.kind !== 'delay'
+        ? execution.wait.events.find(
+            (item) => item.name === approval.event_name,
+          )
+        : undefined;
+    return {
+      ok: true,
+      eventName: approval.event_name,
+      eventLabel: event?.label,
+      nodeLabel: node?.data.label,
+      expiresAt: approval.expires_at,
+    };
+  }
+
   async handleApproval(
     token: string,
   ): Promise<{ ok: true; state: RunStateView } | { ok: false; code: string; message: string }> {
