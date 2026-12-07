@@ -19,6 +19,7 @@ import {
   resolveEmailRouting,
   resolveRecipient,
 } from './runActions';
+import { fileRefsForClient, stripFilesForStorage } from './assets';
 
 const APPROVAL_TTL_MS = 24 * 60 * 60 * 1000;
 
@@ -365,15 +366,20 @@ export class RunDO extends DurableObject<Env> {
           (context.meta?.errorNodeId ? '运行失败' : null))
         : null;
 
+    // `File` objects cannot be JSON.stringify'd. Transient FileRefs keep their
+    // metadata but lose their body here; the run warns users about that.
+    const storedContext = stripFilesForStorage({
+      vars: context.vars ?? {},
+      meta: context.meta ?? {},
+    });
+    const storedSnapshot = stripFilesForStorage(persisted);
+
     this.ctx.storage.sql.exec(
       `UPDATE run SET status = ?, context = ?, snapshot = ?, visited = ?,
          error = ?, finished_at = ? WHERE id = ?`,
       status,
-      JSON.stringify({
-        vars: context.vars ?? {},
-        meta: context.meta ?? {},
-      }),
-      JSON.stringify(persisted),
+      JSON.stringify(storedContext),
+      JSON.stringify(storedSnapshot),
       JSON.stringify([...this.visited]),
       error,
       finishedAt,
@@ -621,6 +627,19 @@ export class RunDO extends DurableObject<Env> {
       vars?: Record<string, unknown>;
       meta?: { outcome?: 'success' | 'failure'; errorNodeId?: string };
     };
+    const liveVars = (
+      this.actor?.getSnapshot() as
+        | { context?: { vars?: Record<string, unknown> } }
+        | undefined
+    )?.context?.vars;
+    const sourceVars = liveVars ?? context.vars ?? {};
+    let vars: Record<string, unknown>;
+    try {
+      vars = (await fileRefsForClient(sourceVars)) as Record<string, unknown>;
+    } catch {
+      // Never fail the whole poll because a preview conversion failed.
+      vars = stripFilesForStorage(sourceVars) as Record<string, unknown>;
+    }
 
     // Approvals are generated asynchronously when the actor enters a human
     // wait state. Make sure a freshly-read state includes them.
@@ -632,7 +651,7 @@ export class RunDO extends DurableObject<Env> {
       flowVersion: row.flow_version,
       status: row.status,
       value,
-      vars: context.vars ?? {},
+      vars,
       currentNodeIds: collectLeafStateIds(value),
       visited: [...this.visited],
       waitingEvents: this.waitingEvents(),

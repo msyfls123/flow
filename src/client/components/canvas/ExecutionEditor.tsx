@@ -188,14 +188,21 @@ function ActionFieldInput({
 }) {
   if (field.type === 'boolean') {
     return (
-      <label className="flex items-center gap-2 text-[11px]">
-        <input
-          type="checkbox"
-          checked={Boolean(value)}
-          onChange={(event) => onChange(event.target.checked)}
-        />
-        {field.label}
-      </label>
+      <div>
+        <label className="flex items-center gap-2 text-[11px]">
+          <input
+            type="checkbox"
+            checked={Boolean(value)}
+            onChange={(event) => onChange(event.target.checked)}
+          />
+          {field.label}
+        </label>
+        {field.description && (
+          <p className="mt-0.5 text-[10px] text-muted-foreground">
+            {field.description}
+          </p>
+        )}
+      </div>
     );
   }
 
@@ -212,6 +219,10 @@ function ActionFieldInput({
             {option.label}
           </option>
         ))}
+        {value != null &&
+          !field.options?.some((option) => option.value === String(value)) && (
+            <option value={String(value)}>{String(value)}（旧配置）</option>
+          )}
       </select>
     );
   }
@@ -372,9 +383,16 @@ function ActionConfigForm({
   config: Record<string, unknown>;
   onChange: (config: Record<string, unknown>) => void;
 }) {
-  const firstGrouped = definition.fields.findIndex((field) => field.group);
+  const fields = definition.fields.filter(
+    (field) =>
+      !field.visibleWhen ||
+      field.visibleWhen.every(
+        (condition) => config[condition.key] === condition.equals,
+      ),
+  );
+  const firstGrouped = fields.findIndex((field) => field.group);
   const groups: Array<{ id: string; label: string; fields: ActionField[] }> = [];
-  for (const field of definition.fields) {
+  for (const field of fields) {
     if (!field.group) continue;
     let group = groups.find((item) => item.id === field.group);
     if (!group) {
@@ -437,22 +455,18 @@ function ActionConfigForm({
 
   if (groups.length === 0) {
     return (
-      <div className="space-y-1.5">
-        {definition.fields.map(renderField)}
-      </div>
+      <div className="space-y-1.5">{fields.map(renderField)}</div>
     );
   }
 
   const before =
     firstGrouped < 0
-      ? definition.fields.filter((field) => !field.group)
-      : definition.fields
-          .slice(0, firstGrouped)
-          .filter((field) => !field.group);
+      ? fields.filter((field) => !field.group)
+      : fields.slice(0, firstGrouped).filter((field) => !field.group);
   const after =
     firstGrouped < 0
       ? []
-      : definition.fields.slice(firstGrouped).filter((field) => !field.group);
+      : fields.slice(firstGrouped).filter((field) => !field.group);
 
   const switchGroup = (next: string) => {
     setActiveGroup(next);

@@ -67,10 +67,30 @@ const STATIC_OUTPUTS: Record<string, OutputRow[]> = {
     { path: 'statusText', type: 'string' },
     { path: 'headers', type: 'object' },
     { path: 'body?', type: 'json', description: '文本/JSON 响应' },
-    { path: 'file?', type: 'FileRef', description: '二进制响应（内联 dataUrl）' },
+    { path: 'file?', type: 'FileRef', description: '二进制响应' },
     { path: 'location?', type: 'string' },
   ],
 };
+
+function staticRows(
+  type: string,
+  config: Record<string, unknown>,
+): OutputRow[] {
+  const rows = STATIC_OUTPUTS[type];
+  if (!rows) return [{ path: '', type: 'any', description: '动作输出' }];
+  if (type === 'http.request' && config.persist === true) {
+    const keyRow: OutputRow = {
+      path: 'key',
+      type: 'string',
+      description: '落盘后的 R2 key',
+    };
+    const index = rows.findIndex((row) => row.path === 'file?');
+    return index < 0
+      ? [...rows, keyRow]
+      : [...rows.slice(0, index), keyRow, ...rows.slice(index)];
+  }
+  return rows;
+}
 
 function typeOf(value: unknown): string {
   if (isFileRef(value)) return 'FileRef';
@@ -125,11 +145,12 @@ function outputRows(
           : undefined,
       };
     }
-    const shape = STATIC_OUTPUTS[execution.invoke.type];
+    const shape = staticRows(
+      execution.invoke.type,
+      execution.invoke.config ?? {},
+    );
     return {
-      rows: (shape ?? [
-        { path: '', type: 'any', description: '动作输出' },
-      ]).map((row) => ({
+      rows: shape.map((row) => ({
         ...row,
         path: row.path ? `output.${row.path}` : 'output',
       })),
@@ -142,7 +163,7 @@ function outputRows(
   if (execution.kind === 'instant') {
     const rows = (execution.steps ?? []).map((step) => ({
       path: `vars.${step.assignTo?.trim() || step.id}`,
-      type: step.valueFrom?.trim() ? 'jsonata' : typeOf(step.config?.value ?? ''),
+      type: typeOf(step.config?.value ?? ''),
       description: step.type,
     }));
     return { rows };

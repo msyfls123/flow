@@ -4,6 +4,7 @@ import { CircleStop, ExternalLink, Play, Send, X } from 'lucide-react';
 import type { FlowDocument } from '@/common/model';
 import {
   createFileRef,
+  fileToDataUrl,
   formatBytes,
   isFileRef,
   isImageRef,
@@ -104,13 +105,31 @@ async function uploadFlowFile(flowId: string, file: File): Promise<FileRef> {
 }
 
 function RuntimeFile({ file }: { file: FileRef }) {
-  // Prefer the authenticated proxy so previews work against the local R2 bucket
-  // in development; fall back to the public URL / inline data URL.
-  const src =
-    file.dataUrl ??
-    (file.key
-      ? `/api/runs/assets?key=${encodeURIComponent(file.key)}`
-      : file.url);
+  const proxy = file.key
+    ? `/api/runs/assets?key=${encodeURIComponent(file.key)}`
+    : undefined;
+  const [src, setSrc] = useState<string | undefined>(
+    file.dataUrl ?? proxy ?? file.url,
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    if (file.dataUrl) {
+      setSrc(file.dataUrl);
+    } else if (file.file) {
+      void fileToDataUrl(file.file)
+        .then((url) => {
+          if (!cancelled) setSrc(url);
+        })
+        .catch(() => undefined);
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [file]);
+
+  const lost = !src && Boolean(file.transient);
+
   return (
     <div className="mt-0.5 space-y-0.5">
       {isImageRef(file) && src && (
@@ -144,6 +163,11 @@ function RuntimeFile({ file }: { file: FileRef }) {
           </a>
         )}
       </div>
+      {lost && (
+        <p className="text-[9px] text-amber-600">
+          临时文件（未落盘），DO 回收后数据无法恢复。
+        </p>
+      )}
     </div>
   );
 }

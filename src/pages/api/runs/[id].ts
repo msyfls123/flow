@@ -14,8 +14,13 @@ export const GET: APIRoute = async ({ locals, params }) => {
     return json(await runStub(env, id).getState(user.id));
   } catch (error) {
     const message = error instanceof Error ? error.message : '读取运行失败';
-    return message === 'forbidden'
-      ? apiError(403, 'FORBIDDEN', '无权访问该运行')
-      : apiError(404, 'RUN_NOT_FOUND', '运行不存在');
+    if (message === 'forbidden') {
+      return apiError(403, 'FORBIDDEN', '无权访问该运行');
+    }
+    if (message === 'run not found') {
+      return apiError(404, 'RUN_NOT_FOUND', '运行不存在');
+    }
+    // Surface real failures instead of pretending the run does not exist.
+    return apiError(500, 'RUN_READ_FAILED', message);
   }
 };

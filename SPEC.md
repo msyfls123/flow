@@ -1418,7 +1418,7 @@ export type ActionRegistry = Map<string, ActionDefinition>;
 | `r2.putObject` | storage | both（cloud 真实 / demo 内存 mock） | `FileRef` | 从文件变量（`source`）或文本 `body` 写入；key 支持模板，默认归入 `flows/<flowId>/` |
 | `r2.getObject` | storage | both（cloud 真实 / demo 内存 mock） | `{ key, filename, mime, size, url, file, body? }` | 按 key 或文件变量读取；文本类型额外返回 `body`，二进制返回 `file` 引用 |
 | `email.send` | email | cloud / demo(mock) | `{ ok, to, from, messageId }` | 支持 HTML 正文；`images` 把名称映射为 R2 文件并以 `{{ images.name }}` 插入 |
-| `http.request` | http | cloud(real) / demo(mock) | `{ status, headers, body }` / `{ status, headers, file }` | Cloud 发真实请求：可配 headers/body、超时；文本 1MB；`responseType=file`/二进制返回内联 `FileRef`（不自动写 R2） |
+| `http.request` | http | cloud(real) / demo(mock) | `{ status, headers, body }` / `{ status, headers, key?, file }` | Cloud 发真实请求：可配 headers/body、超时；文本 1MB；`responseType=file` 时返回 `FileRef`，落盘时额外输出 `key` |
 | `data.set` | data | both | 写入的值 | 字面量、纯文本，或 `{{ vars.x }}` JSONata（保留类型） |
 | `data.template` | data | both | 渲染后的字符串 | 任意文本，`{{ vars.x }}` 插值为字符串 |
 | `data.validate` | data | both | `{ valid, errors }` | 使用 Zod schema 校验上下文 |
@@ -1544,19 +1544,24 @@ export interface FileRef {
   mime: string;
   size: number;
   url?: string;        // 公共域名 URL（见下）
-  dataUrl?: string;    // Demo 模式内联预览
+  dataUrl?: string;    // 内联预览 / 惰性转换结果
+  file?: File;         // 仅内存中的原始 File（不可序列化）
+  transient?: boolean; // 文件体只在内存，DO 重启后丢失
 }
 ```
 
 - 文件变量来源：RunPanel 文件选择器上传，或前序节点写入（`http.request` / `r2.getObject` 返回 `file`）。
 - **r2 数据按流程共享**：`r2.putObject` / `r2.getObject` 使用 `flows/<flowId>/` 前缀，而不是 `runs/<runId>/`。显式 `flows/` key 原样使用；其他 key 相对流程根（`flows/<flowId>/<key>`）；留空 key 落到 `flows/<flowId>/<nodeId>/<filename>`。同一 flow 的不同 run / 节点可读写同一份数据。
-- **所有运行时文件都在 `flows/<flowId>/` 下**：`http.request` 的二进制响应不自动写 R2，而是返回内联 `FileRef`（`dataUrl`）；需要持久化时用后续 `r2.putObject` 的 `source` 读取该变量（如 `{{ vars.response.file }}`）再写入。
+- **所有运行时文件都在 `flows/<flowId>/` 下**：`http.request` 的 `responseType=file` 返回 `FileRef`。默认不落盘，`FileRef.file` 保留原始 `File` 供下游动作读取；勾选「直接落盘到 R2」后可配置文件名/Key，写入 `flows/<flowId>/`，输出中额外包含 `key`，`file` 为带 `key`/`url` 的 `FileRef`。
+- **临时文件风险**：不落盘时 `FileRef.transient = true`。RunDO 持久化状态前会递归剔除 `File` 对象（`stripFilesForStorage`），因此 DO 被回收/重启后文件体无法恢复；UI 在配置和运行结果中都会提示。
+- **惰性展示**：`File` 不直接序列化。RunDO 返回 `RunStateView` 时用 `fileRefsForClient` 按需转换为 `dataUrl`；单个文件仅在 ≤ 256KB 时内联（`MAX_INLINE_CLIENT_BYTES`），更大的临时文件只返回元数据，避免 DO RPC 响应过大。RunPanel 也优先调用 `fileToDataUrl`（带 WeakMap 缓存）展示图片与下载。
+- `GET /api/runs/:id` 区分 `forbidden` / `run not found` 与其他错误；其他错误返回 500 与真实消息，不再统一伪装成「运行不存在」。
 - 云端上传：`POST /api/flows/:id/assets`（multipart `file`）→ `flows/<flowId>/assets/<uuid>-<name>`，返回 `FileRef`；需登录且是该流程的 owner。
 - 文件列表：`GET /api/flows/:id/assets` → `{ files: FileRef[] }`，供 `r2.getObject` 的 key 选择器与运行时文件选择使用。
 - 本地预览：`GET /api/runs/assets?key=` 鉴权代理 `flows/` 下的对象（校验 flow owner；兼容旧的 `runs/` 对象并校验 run owner），RunPanel 的图片与下载优先走该代理，避免本地 miniflare R2 与线上公共域名不一致。
 - `FLOW_ASSETS` 已开通公共域名 `https://flow-assets.ebichu.cc`（可用 `R2_PUBLIC_BASE_URL` 覆盖）；`FileRef.url` 默认指向该域名，邮件图片等外部场景使用它。
-- `src/server/assets.ts` 统一解析文件值：`FileRef`、public URL、R2 key、data URL。`readFileValue()` 返回 bytes/mime/size；`resolveR2KeyFromValue()` 只取 key。
-- 文本响应/对象内联进 `vars.body`；二进制不内联，只保留 `FileRef`，RunPanel 用代理 URL 展示图片、文件名与下载链接。
+- `src/server/assets.ts` 统一解析文件值：`FileRef`（含内存 `File`）、public URL、R2 key、data URL。`readFileValue()` 返回 bytes/mime/size；`resolveR2KeyFromValue()` 只取 key。
+- 文本响应/对象内联进 `vars.body`；二进制返回 `FileRef`（落盘时有 `key`/`url`，未落盘时有内存 `File`），RunPanel 用代理 URL 或惰性 `dataUrl` 展示图片、文件名与下载链接。
 - `email.send` 的 `images` 字段把名称映射到 key / public URL / `{{ vars.file.key }}`，运行时解析为公共 URL 后替换 HTML 中的 `{{ images.<name> }}`。
 - **Demo 模式本地 R2 mock**：`r2.putObject` / `r2.getObject` 在 `availability = both`，Demo 使用 `src/common/actions/builtin.ts` 里的内存 `demoR2Store`，对象以 `FileRef.dataUrl` 形式保留在当前页面会话；key 规则与 Cloud 一致（`flows/<flowId>/...`）。刷新页面后内存清空。
 

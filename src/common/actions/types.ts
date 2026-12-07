@@ -34,6 +34,8 @@ export interface ActionField {
   group?: string;
   /** Tab label for the group. */
   groupLabel?: string;
+  /** Show this field only when all conditions match the current config. */
+  visibleWhen?: Array<{ key: string; equals: unknown }>;
 }
 
 export interface ActionMeta {

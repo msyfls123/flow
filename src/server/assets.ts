@@ -1,4 +1,5 @@
 import {
+  fileToDataUrl,
   isFileRef,
   type FileRef,
 } from '@/common/model';
@@ -130,6 +131,14 @@ export async function readFileValue(
   }
 
   if (isFileRef(value)) {
+    if (value.file) {
+      return {
+        bytes: await value.file.arrayBuffer(),
+        filename: value.filename || value.file.name,
+        mime: value.mime || value.file.type || 'application/octet-stream',
+        size: value.size || value.file.size,
+      };
+    }
     if (value.dataUrl) {
       const data = decodeDataUrl(value.dataUrl);
       if (data) {
@@ -169,6 +178,89 @@ export function fileRefFromKey(
     filename: filename || key.split('/').pop() || 'file',
     mime: mime || 'application/octet-stream',
     size,
-    url: publicAssetUrl(env, key),
+    url: key ? publicAssetUrl(env, key) : undefined,
   };
+}
+
+/**
+ * Removes in-memory `File` objects so run state can be JSON.stringify'd and
+ * persisted. Transient refs keep their metadata but lose their body.
+ */
+export function stripFilesForStorage(value: unknown, depth = 0): unknown {
+  if (depth > 8) return value;
+  if (isFileRef(value)) {
+    if (!value.file) return value;
+    const { file: _file, ...rest } = value;
+    return { ...rest, transient: true };
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => stripFilesForStorage(item, depth + 1));
+  }
+  if (value && typeof value === 'object') {
+    if (typeof File !== 'undefined' && value instanceof File) {
+      return {
+        kind: 'file',
+        filename: value.name,
+        mime: value.type || 'application/octet-stream',
+        size: value.size,
+        transient: true,
+      };
+    }
+    const output: Record<string, unknown> = {};
+    for (const [key, item] of Object.entries(value)) {
+      output[key] = stripFilesForStorage(item, depth + 1);
+    }
+    return output;
+  }
+  return value;
+}
+
+/**
+ * Keep polled run state under Durable Object RPC limits. Larger transient
+ * files are returned as metadata only; users should persist them to R2.
+ */
+export const MAX_INLINE_CLIENT_BYTES = 256 * 1024;
+
+/**
+ * Prepares runtime vars for the client: converts in-memory `File` bodies to
+ * data URLs on demand. This is never persisted.
+ */
+export async function fileRefsForClient(
+  value: unknown,
+  depth = 0,
+): Promise<unknown> {
+  if (depth > 8) return value;
+  if (isFileRef(value)) {
+    if (!value.file) return value;
+    const { file: _file, ...rest } = value;
+    if (value.file.size > MAX_INLINE_CLIENT_BYTES) {
+      return { ...rest, transient: true };
+    }
+    let dataUrl = value.dataUrl;
+    if (!dataUrl) {
+      try {
+        dataUrl = await fileToDataUrl(value.file);
+      } catch {
+        dataUrl = undefined;
+      }
+    }
+    return {
+      ...rest,
+      ...(dataUrl ? { dataUrl } : {}),
+      transient: true,
+    };
+  }
+  if (Array.isArray(value)) {
+    return Promise.all(
+      value.map((item) => fileRefsForClient(item, depth + 1)),
+    );
+  }
+  if (value && typeof value === 'object') {
+    const output: Record<string, unknown> = {};
+    for (const [key, item] of Object.entries(value)) {
+      output[key] = await fileRefsForClient(item, depth + 1);
+    }
+    return output;
+  }
+  return value;
 }

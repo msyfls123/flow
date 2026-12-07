@@ -220,15 +220,6 @@ function templateMeta(context: ActionContext<unknown>): Record<string, unknown> 
   return { ...context.meta };
 }
 
-function bytesToBase64(bytes: Uint8Array): string {
-  let binary = '';
-  const chunk = 0x8000;
-  for (let index = 0; index < bytes.length; index += chunk) {
-    binary += String.fromCharCode(...bytes.subarray(index, index + chunk));
-  }
-  return btoa(binary);
-}
-
 function filenameFromUrl(rawUrl: string, fallback: string): string {
   try {
     const segment = new URL(rawUrl).pathname.split('/').filter(Boolean).pop();
@@ -548,7 +539,7 @@ export const CLOUD_ACTION_FACTORIES: Record<string, CloudActionFactory> = {
     },
   }),
 
-  'http.request': ({ definition, env }) => ({
+  'http.request': ({ definition, env, meta }) => ({
     ...definition,
     async execute(context: ActionContext<Record<string, unknown>>) {
       const config = context.config;
@@ -658,14 +649,51 @@ export const CLOUD_ACTION_FACTORIES: Record<string, CloudActionFactory> = {
           const bytes = await readLimitedBinary(response, HTTP_MAX_FILE_BYTES);
           const filename = filenameFromUrl(url.toString(), 'download');
           const mime = contentType || 'application/octet-stream';
-          // Do not persist automatically: return the bytes inline so a following
-          // `r2.putObject` (or any other action) can decide what to store.
+
+          if (config.persist === true) {
+            const flowId = context.meta.flowId || meta.flowId;
+            const nodeId = context.meta.nodeId || meta.nodeId;
+            const rawKey = renderTemplate(
+              String(config.key ?? ''),
+              context.vars,
+              templateVars,
+            ).trim();
+            const key = rawKey.startsWith('flows/')
+              ? rawKey
+              : rawKey
+                ? `flows/${flowId}/${rawKey}`
+                : `flows/${flowId}/${nodeId}/${safeFilename(filename)}`;
+            await env.FLOW_ASSETS.put(key, bytes, {
+              httpMetadata: { contentType: mime },
+            });
+            return {
+              value: {
+                ok: response.ok,
+                status: response.status,
+                statusText: response.statusText,
+                headers: responseHeaders,
+                location,
+                key,
+                file: fileRefFromKey(
+                  env,
+                  key,
+                  filename,
+                  mime,
+                  bytes.byteLength,
+                ),
+              },
+            };
+          }
+
+          // Not persisted: keep the original File in memory so downstream
+          // actions can read it. It is lost if the Durable Object restarts.
           const file: FileRef = {
             kind: 'file',
             filename,
             mime,
             size: bytes.byteLength,
-            dataUrl: `data:${mime};base64,${bytesToBase64(bytes)}`,
+            transient: true,
+            file: new File([bytes.slice()], filename, { type: mime }),
           };
           return {
             value: {
