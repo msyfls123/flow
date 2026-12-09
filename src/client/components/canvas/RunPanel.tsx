@@ -391,11 +391,13 @@ export function RunPanel({
   runRequest,
   attachRunId,
   onClose,
+  variant = 'floating',
 }: {
   open: boolean;
   runRequest: number;
   attachRunId?: string | null;
   onClose: () => void;
+  variant?: 'floating' | 'embedded';
 }) {
   const doc = useEditorSelector((snapshot) => snapshot.context.doc);
   const editorRef = useEditorActorRef();
@@ -892,8 +894,21 @@ export function RunPanel({
   );
 
   return (
-    <div className="absolute inset-x-2 bottom-2 z-30 flex max-h-[45vh] flex-col rounded-lg border bg-card/95 text-card-foreground shadow-xl backdrop-blur">
-      <div className="flex items-center gap-2 border-b px-3 py-2">
+    <div
+      className={cn(
+        'flex flex-col bg-card/95 text-card-foreground',
+        variant === 'floating'
+          ? 'absolute inset-x-2 bottom-2 z-30 max-h-[45vh] rounded-lg border shadow-xl backdrop-blur'
+          : 'w-full',
+      )}
+    >
+      <div
+        className={cn(
+          'flex items-center gap-2 border-b px-3 py-2',
+          variant === 'embedded' &&
+            'sticky top-0 z-10 flex-wrap bg-card backdrop-blur',
+        )}
+      >
         <span className="text-xs font-semibold">运行</span>
         <span
           className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground"
@@ -978,7 +993,14 @@ export function RunPanel({
         </Accordion>
       )}
 
-      <div className="grid min-h-0 flex-1 grid-cols-[1fr_260px] divide-x">
+      <div
+        className={cn(
+          'min-h-0 flex-1',
+          variant === 'embedded'
+            ? 'flex flex-col divide-y'
+            : 'grid grid-cols-[1fr_260px] divide-x',
+        )}
+      >
         <div className="flex min-h-0 flex-col">
           <div className="flex items-center gap-3 border-b px-3 py-1.5 text-[11px] text-muted-foreground">
             <span>
@@ -995,7 +1017,10 @@ export function RunPanel({
           </div>
           <div
             ref={logViewportRef}
-            className="min-h-0 flex-1 space-y-1 overflow-y-auto px-3 py-2 font-mono text-[11px]"
+            className={cn(
+              'min-h-0 flex-1 space-y-1 overflow-y-auto px-3 py-2 font-mono text-[11px]',
+              variant === 'embedded' && 'max-h-none flex-none',
+            )}
           >
             {logs.length === 0 ? (
               <p className="text-muted-foreground">
@@ -1037,7 +1062,7 @@ export function RunPanel({
                 运行后这里显示实际写入的 vars。
               </p>
             ) : (
-              <div className="max-h-40 space-y-0.5 overflow-y-auto rounded border border-border bg-background/60 p-1">
+              <div className="lg:max-h-40 space-y-0.5 overflow-y-auto rounded border border-border bg-background/60 p-1">
                 {runtimeEntries.map(([key, value]) => (
                   <div
                     key={key}

@@ -50,7 +50,7 @@
 - 实时多人协同编辑（CRDT / Yjs）。
 - 完整兼容 BPMN 2.0 或 SCXML 全量语义。
 - 在浏览器或服务端执行任意用户 JavaScript。
-- 移动端完整编辑（移动端仅提供只读查看与审批）。
+- 移动端的高级编辑能力（子流程拖拽/解组、批量操作）；移动端提供画布浏览、节点/连线基础编辑与底部属性/运行面板。
 - 任意复杂 fork/join（嵌套 fork、分支共享节点、跨层级汇合）；v1 仅支持同一层级内的线性分支 fan-out/join。
 - 单点登录、组织/团队成员管理（由 `@ebichu-cc/auth` 的后续能力决定）。
 
@@ -806,6 +806,18 @@ const points = tree<LayoutNode>()
 - 任务节点的 Inspector 提供「写入变量」：`instant` 节点可增删 `data.set` / `data.template` 步骤并配置 `assignTo`；`data.set` 的写入值支持 JSON / 纯文本 / `{{ vars.x }}` JSONata（保留类型），`data.template` 支持任意文本并用 `{{ vars.x }}` 插值。`invoke` 节点可配置输出写入路径 `assignTo` 与可选的 `valueFrom`（可访问 `output` / `vars` / `meta`）。
 - ExpressionEditor 的「变量」按钮打开同一变量面板浮层；点击条目会把 `vars.key` 或 `vars["node-id"]` 插入到光标处。
 - 带连字符的键统一使用括号字符串写法，避免 `-` 被解析成减号。
+
+### 6.11 移动端布局
+
+- 以屏幕宽度判断：`max-width: 1023px`（与桌面 Inspector 的 `lg` 断点一致）视为移动端。
+- 移动端隐藏桌面 Inspector，改为底部 **shadcn Drawer**（`side="bottom"`，非模态）：
+  - 使用 shadcn Tabs 将「属性」与「运行」合并到同一个抽屉；
+  - 抽屉最大高度为 `25vh`，内容区域不超出，超出部分内部滚动；
+  - 顶部保留关闭按钮；底部固定一个「属性 / 运行」圆形入口，运行中显示绿点状态。
+- 「属性」页复用 `InspectorContent`；「运行」页复用 `RunPanel variant="embedded"`，未运行时显示启动按钮。
+- 从工具栏启动运行、或从运行历史打开某个 run 时，自动打开抽屉并切到「运行」页。
+- 非模态抽屉不阻止画布交互：抽屉打开时仍可选择节点/边，属性面板会实时更新。
+- 抽屉关闭后运行面板保持挂载（`keepMounted`），云端轮询与运行状态不会因切换 Tab 或关闭抽屉而丢失。
 
 ## 7. 连接与文档校验
 

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { SlidersHorizontal } from 'lucide-react';
 import {
   Background,
   ConnectionLineType,
@@ -8,9 +9,22 @@ import {
   ReactFlow,
   useReactFlow,
 } from '@xyflow/react';
-import { Inspector } from '@/client/components/canvas/Inspector';
+import { Inspector, InspectorContent } from '@/client/components/canvas/Inspector';
 import { EditorToolbar } from '@/client/components/canvas/EditorToolbar';
 import { RunPanel } from '@/client/components/canvas/RunPanel';
+import {
+  Drawer,
+  DrawerClose,
+  DrawerContent,
+  DrawerTitle,
+} from '@/client/components/ui/drawer';
+import {
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+} from '@/client/components/ui/tabs';
+import { useIsMobile } from '@/client/hooks/useIsMobile';
 import {
   collectActiveNodeIds,
   RunHighlightProvider,
@@ -129,6 +143,9 @@ export function Flow({
     [lastRun?.visited],
   );
   const { fitView, getIntersectingNodes } = useReactFlow<FlowNode, FlowEdge>();
+  const isMobile = useIsMobile();
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const [mobileTab, setMobileTab] = useState<'inspector' | 'run'>('inspector');
   const [pendingConnection, setPendingConnection] =
     useState<PendingConnection | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -140,6 +157,8 @@ export function Flow({
     setPendingConnection(null);
     setAttachRunId(null);
     setRunOpen(true);
+    setMobileTab('run');
+    setMobileOpen(true);
     setRunRequest((value) => value + 1);
   }, []);
 
@@ -147,11 +166,14 @@ export function Flow({
     setPendingConnection(null);
     setAttachRunId(runId);
     setRunOpen(true);
+    setMobileTab('run');
+    setMobileOpen(true);
   }, []);
 
   const closeRun = useCallback(() => {
     setRunOpen(false);
     setAttachRunId(null);
+    setMobileTab('inspector');
     setPendingConnection(null);
     actorRef.send({ type: 'RUN_CLEAR' });
   }, [actorRef]);
@@ -444,12 +466,15 @@ export function Flow({
         </ReactFlow>
         </RunHighlightProvider>
 
-        <RunPanel
-          open={runOpen}
-          runRequest={runRequest}
-          attachRunId={attachRunId}
-          onClose={closeRun}
-        />
+        {!isMobile && (
+          <RunPanel
+            open={runOpen}
+            runRequest={runRequest}
+            attachRunId={attachRunId}
+            onClose={closeRun}
+            variant="floating"
+          />
+        )}
 
         {pendingConnection && (
           <>
@@ -497,7 +522,97 @@ export function Flow({
         )}
       </div>
 
-      <Inspector locked={runOpen} />
+      {!isMobile && <Inspector locked={runOpen} />}
+
+      {isMobile && (
+        <>
+          <button
+            type="button"
+            className="fixed bottom-3 left-1/2 z-20 flex -translate-x-1/2 items-center gap-1.5 rounded-full border bg-card px-3 py-2 text-xs font-medium shadow-lg"
+            aria-label="打开属性与运行面板"
+            title="属性 / 运行"
+            onClick={() => {
+              setMobileTab(runOpen ? 'run' : 'inspector');
+              setMobileOpen(true);
+            }}
+          >
+            <SlidersHorizontal className="size-4" />
+            属性 / 运行
+            {runOpen && (
+              <span className="size-1.5 rounded-full bg-emerald-500" />
+            )}
+          </button>
+
+          <Drawer
+            open={mobileOpen}
+            onOpenChange={setMobileOpen}
+            modal={false}
+            disablePointerDismissal
+          >
+            <DrawerContent
+              side="bottom"
+              backdrop={false}
+              keepMounted
+              className="z-50"
+            >
+              <Tabs
+                value={mobileTab}
+                onValueChange={(value) =>
+                  setMobileTab(value as 'inspector' | 'run')
+                }
+                className="flex min-h-0 flex-1 flex-col"
+              >
+                <div className="flex items-center gap-2 border-b px-3 py-1.5">
+                  <DrawerTitle className="sr-only">属性与运行</DrawerTitle>
+                  <TabsList>
+                    <TabsTrigger value="inspector">属性</TabsTrigger>
+                    <TabsTrigger value="run">运行</TabsTrigger>
+                  </TabsList>
+                  <DrawerClose
+                    className="ml-auto"
+                    aria-label="关闭属性与运行面板"
+                  />
+                </div>
+
+                <TabsContent
+                  value="inspector"
+                  keepMounted
+                  className="mt-0 min-h-0 flex-1 overflow-y-auto"
+                >
+                  <InspectorContent locked={runOpen} />
+                </TabsContent>
+
+                <TabsContent
+                  value="run"
+                  keepMounted
+                  className="mt-0 min-h-0 flex-1 overflow-y-auto"
+                >
+                  {runOpen ? (
+                    <RunPanel
+                      open={runOpen}
+                      runRequest={runRequest}
+                      attachRunId={attachRunId}
+                      onClose={closeRun}
+                      variant="embedded"
+                    />
+                  ) : (
+                    <div className="flex flex-1 flex-col items-center justify-center gap-2 p-4">
+                      <p className="text-xs text-muted-foreground">尚未运行</p>
+                      <button
+                        type="button"
+                        className="rounded bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:bg-primary/90"
+                        onClick={startRun}
+                      >
+                        运行流程
+                      </button>
+                    </div>
+                  )}
+                </TabsContent>
+              </Tabs>
+            </DrawerContent>
+          </Drawer>
+        </>
+      )}
     </div>
   );
 }

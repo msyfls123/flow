@@ -14,16 +14,33 @@ function DrawerTrigger({ ...props }: DialogPrimitive.Trigger.Props) {
 function DrawerContent({
   className,
   children,
+  side = "right",
+  backdrop = true,
+  keepMounted = false,
   ...props
-}: DialogPrimitive.Popup.Props) {
+}: DialogPrimitive.Popup.Props & {
+  side?: "right" | "bottom"
+  backdrop?: boolean
+  keepMounted?: boolean
+}) {
   return (
-    <DialogPrimitive.Portal>
-      <DialogPrimitive.Backdrop className="fixed inset-0 z-50 bg-black/40 data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0" />
-      <DialogPrimitive.Viewport className="fixed inset-0 z-50 flex justify-end">
+    <DialogPrimitive.Portal keepMounted={keepMounted}>
+      {backdrop && (
+        <DialogPrimitive.Backdrop className="fixed inset-0 z-50 bg-black/40 data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0" />
+      )}
+      <DialogPrimitive.Viewport
+        className={cn(
+          "pointer-events-none fixed inset-0 z-50 flex",
+          side === "right" ? "justify-end" : "items-end justify-center",
+        )}
+      >
         <DialogPrimitive.Popup
           data-slot="drawer-content"
           className={cn(
-            "flex h-full w-full max-w-md flex-col overflow-hidden border-l bg-background text-foreground shadow-xl outline-none data-open:animate-in data-open:slide-in-from-right data-closed:animate-out data-closed:slide-out-to-right",
+            "pointer-events-auto flex flex-col overflow-hidden bg-background text-foreground shadow-xl outline-none data-open:animate-in data-closed:animate-out",
+            side === "right"
+              ? "h-full w-full max-w-md border-l data-open:slide-in-from-right data-closed:slide-out-to-right"
+              : "max-h-[25vh] w-full rounded-t-xl border-t pb-[env(safe-area-inset-bottom)] data-open:slide-in-from-bottom data-closed:slide-out-to-bottom",
             className,
           )}
           {...props}

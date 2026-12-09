@@ -339,7 +339,7 @@ function EdgeInspector({ edge }: { edge: FlowEdge }) {
   );
 }
 
-export function Inspector({ locked = false }: { locked?: boolean }) {
+export function InspectorContent({ locked = false }: { locked?: boolean }) {
   const actorRef = useEditorActorRef();
   const doc = useEditorSelector((snapshot) => snapshot.context.doc);
   const selectedNodes = doc.nodes.filter((node) => node.selected);
@@ -347,7 +347,7 @@ export function Inspector({ locked = false }: { locked?: boolean }) {
   const total = selectedNodes.length + selectedEdges.length;
 
   return (
-    <aside className="hidden w-80 shrink-0 flex-col overflow-y-auto border-l bg-card/70 lg:flex">
+    <>
       <div className="border-b px-4 py-3">
         <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
           Inspector
@@ -364,7 +364,7 @@ export function Inspector({ locked = false }: { locked?: boolean }) {
       <fieldset
         disabled={locked}
         className={cn(
-          'm-0 min-w-0 flex-1 border-0 p-0',
+          'm-0 min-h-0 min-w-0 flex-1 border-0 p-0',
           locked && 'pointer-events-none opacity-60',
         )}
       >
@@ -404,6 +404,14 @@ export function Inspector({ locked = false }: { locked?: boolean }) {
           )}
         </div>
       </fieldset>
+    </>
+  );
+}
+
+export function Inspector({ locked = false }: { locked?: boolean }) {
+  return (
+    <aside className="hidden w-80 shrink-0 flex-col overflow-y-auto border-l bg-card/70 lg:flex">
+      <InspectorContent locked={locked} />
     </aside>
   );
 }
