@@ -25,6 +25,7 @@ import {
   TabsTrigger,
 } from '@/client/components/ui/tabs';
 import { useIsMobile } from '@/client/hooks/useIsMobile';
+import { useEditorViewport } from '@/client/hooks/useEditorViewport';
 import {
   collectActiveNodeIds,
   RunHighlightProvider,
@@ -125,6 +126,7 @@ export function Flow({
   mode?: 'demo' | 'cloud';
 }) {
   const actorRef = useEditorActorRef();
+  useEditorViewport();
   const doc = useEditorSelector((snapshot) => snapshot.context.doc);
   const hydrated = useEditorSelector((snapshot) => snapshot.context.hydrated);
   const layoutRev = useEditorSelector(
@@ -345,7 +347,7 @@ export function Flow({
   }
 
   return (
-    <div className="flex h-screen w-screen overflow-hidden bg-background">
+    <div className="fixed inset-x-0 top-[var(--app-top,0px)] flex h-[var(--app-height,100dvh)] w-full overflow-hidden bg-background">
       <div className="relative min-w-0 flex-1">
         <RunHighlightProvider
           activeIds={activeNodeIds}
@@ -528,7 +530,8 @@ export function Flow({
         <>
           <button
             type="button"
-            className="fixed bottom-3 left-1/2 z-20 flex -translate-x-1/2 items-center gap-1.5 rounded-full border bg-card px-3 py-2 text-xs font-medium shadow-lg"
+            className="fixed left-1/2 z-20 flex -translate-x-1/2 items-center gap-1.5 rounded-full border bg-card px-3 py-2 text-xs font-medium shadow-lg"
+            style={{ bottom: 'calc(var(--app-bottom, 0px) + 0.75rem)' }}
             aria-label="打开属性与运行面板"
             title="属性 / 运行"
             onClick={() => {

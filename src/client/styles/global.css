@@ -132,3 +132,31 @@
     @apply font-sans;
     }
 }
+
+/* The editor owns the whole viewport; the mobile keyboard must not scroll the
+   page or grow the canvas. Sizing is driven by visualViewport in
+   useEditorViewport. */
+html.flow-editor,
+html.flow-editor body {
+  height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
+html.flow-editor body {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+}
+
+/* iOS Safari zooms the page when focusing a control below 16px, which grows
+   the layout and pushes the toolbar off-screen. Keep mobile controls at 16px. */
+@media (max-width: 1023px) {
+  input:not([type='checkbox']):not([type='radio']):not([type='range']):not(
+      [type='file']
+    ),
+  textarea,
+  select {
+    font-size: 16px !important;
+  }
+}

@@ -26,11 +26,11 @@ function DrawerContent({
   return (
     <DialogPrimitive.Portal keepMounted={keepMounted}>
       {backdrop && (
-        <DialogPrimitive.Backdrop className="fixed inset-0 z-50 bg-black/40 data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0" />
+        <DialogPrimitive.Backdrop className="fixed inset-x-0 top-[var(--app-top,0px)] z-50 h-[var(--app-height,100dvh)] bg-black/40 data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0" />
       )}
       <DialogPrimitive.Viewport
         className={cn(
-          "pointer-events-none fixed inset-0 z-50 flex",
+          "pointer-events-none fixed inset-x-0 top-[var(--app-top,0px)] z-50 flex h-[var(--app-height,100dvh)]",
           side === "right" ? "justify-end" : "items-end justify-center",
         )}
       >
@@ -40,7 +40,7 @@ function DrawerContent({
             "pointer-events-auto flex flex-col overflow-hidden bg-background text-foreground shadow-xl outline-none data-open:animate-in data-closed:animate-out",
             side === "right"
               ? "h-full w-full max-w-md border-l data-open:slide-in-from-right data-closed:slide-out-to-right"
-              : "max-h-[25vh] w-full rounded-t-xl border-t pb-[env(safe-area-inset-bottom)] data-open:slide-in-from-bottom data-closed:slide-out-to-bottom",
+              : "max-h-[var(--app-quarter,25vh)] w-full rounded-t-xl border-t pb-[env(safe-area-inset-bottom)] data-open:slide-in-from-bottom data-closed:slide-out-to-bottom",
             className,
           )}
           {...props}

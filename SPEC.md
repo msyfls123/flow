@@ -818,6 +818,8 @@ const points = tree<LayoutNode>()
 - 从工具栏启动运行、或从运行历史打开某个 run 时，自动打开抽屉并切到「运行」页。
 - 非模态抽屉不阻止画布交互：抽屉打开时仍可选择节点/边，属性面板会实时更新。
 - 抽屉关闭后运行面板保持挂载（`keepMounted`），云端轮询与运行状态不会因切换 Tab 或关闭抽屉而丢失。
+- 移动端视口由 `visualViewport` 驱动（`--app-height` / `--app-top` / `--app-quarter`）：键盘弹出时编辑器、抽屉与浮层同步收缩，页面本身固定在可视视口内，不能因焦点或手势被滚动出屏幕。
+- `viewport` meta 开启 `interactive-widget=resizes-content`；移动端输入框强制 16px，避免 iOS 聚焦时自动缩放撑开布局。
 
 ## 7. 连接与文档校验
 
