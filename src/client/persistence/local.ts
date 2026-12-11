@@ -3,6 +3,7 @@ import {
   sanitizeDocumentForStorage,
   type FlowDocument,
   type FlowSummary,
+  type FlowVersionSummary,
   type ListQuery,
   type Page,
 } from '@/common/model';
@@ -185,6 +186,18 @@ export class LocalFlowRepository implements FlowRepository {
         updatedAt: now,
       },
     });
+  }
+
+  async listVersions(): Promise<FlowVersionSummary[]> {
+    return [];
+  }
+
+  async getVersion(): Promise<FlowDocument | null> {
+    return null;
+  }
+
+  async restoreVersion(): Promise<FlowDocument> {
+    throw new Error('体验版不支持版本历史');
   }
 }
 

@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   Download,
   FilePlus2,
+  GitBranch,
   LayoutTemplate,
   Lock,
   Play,
@@ -54,17 +55,22 @@ function formatTime(timestamp?: number): string {
 export function EditorToolbar({
   mode = 'demo',
   runOpen,
+  versionMode = false,
   onRun,
   onOpenRun,
+  onOpenVersions,
   onExport,
 }: {
   mode?: 'demo' | 'cloud';
   runOpen: boolean;
+  versionMode?: boolean;
   onRun: () => void;
   onOpenRun: (runId: string) => void;
+  onOpenVersions: () => void;
   onExport: () => void;
 }) {
   const actorRef = useEditorActorRef();
+  const locked = runOpen || versionMode;
   const title = useEditorSelector((snapshot) => snapshot.context.doc.meta.title);
   const templateMode = useEditorSelector((snapshot) => {
     const tags = snapshot.context.doc.meta.tags;
@@ -98,7 +104,7 @@ export function EditorToolbar({
   const { screenToFlowPosition } = useReactFlow();
 
   const addNode = (type: FlowNodeType) => {
-    if (runOpen) return;
+    if (locked) return;
     const center = screenToFlowPosition({
       x: window.innerWidth / 2,
       y: window.innerHeight / 2,
@@ -133,7 +139,7 @@ export function EditorToolbar({
 
       <input
         aria-label="流程名称"
-        disabled={runOpen}
+        disabled={locked}
         className="nodrag nopan h-8 w-48 rounded border border-transparent bg-transparent px-2 text-sm font-medium outline-none hover:border-border focus:border-ring disabled:cursor-not-allowed disabled:opacity-60"
         value={title}
         onChange={(event) =>
@@ -159,13 +165,17 @@ export function EditorToolbar({
             : '流程'}
       </span>
 
-      {runOpen && (
+      {locked && (
         <span
           className="flex items-center gap-1 rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:text-amber-300"
-          title="运行面板打开时，画布与 Inspector 不可编辑"
+          title={
+            versionMode
+              ? '版本预览中，画布与 Inspector 不可编辑'
+              : '运行面板打开时，画布与 Inspector 不可编辑'
+          }
         >
           <Lock className="size-3" />
-          运行中已锁定
+          {versionMode ? '版本预览中' : '运行中已锁定'}
         </span>
       )}
 
@@ -174,7 +184,7 @@ export function EditorToolbar({
       <button
         type="button"
         className={iconButtonClass}
-        disabled={runOpen || !canUndo}
+        disabled={locked || !canUndo}
         aria-label="撤销"
         title="撤销 (Ctrl/Cmd+Z)"
         onClick={() => actorRef.send({ type: 'UNDO' })}
@@ -184,7 +194,7 @@ export function EditorToolbar({
       <button
         type="button"
         className={iconButtonClass}
-        disabled={runOpen || !canRedo}
+        disabled={locked || !canRedo}
         aria-label="重做"
         title="重做 (Ctrl/Cmd+Shift+Z)"
         onClick={() => actorRef.send({ type: 'REDO' })}
@@ -202,7 +212,7 @@ export function EditorToolbar({
 
       <DropdownMenu>
         <DropdownMenuTrigger
-          disabled={runOpen}
+          disabled={locked}
           className="flex items-center gap-1 rounded border border-border bg-background px-2 py-1 text-[11px] font-medium outline-none hover:bg-muted aria-expanded:bg-muted disabled:cursor-not-allowed disabled:opacity-40"
         >
           <Plus className="size-3.5" />
@@ -242,6 +252,7 @@ export function EditorToolbar({
       <button
         type="button"
         className={cn(iconButtonClass, runOpen && 'bg-muted text-foreground')}
+        disabled={versionMode}
         aria-label="运行流程"
         title="运行流程 (Ctrl/Cmd+Enter)"
         onClick={onRun}
@@ -252,6 +263,7 @@ export function EditorToolbar({
       <button
         type="button"
         className={iconButtonClass}
+        disabled={versionMode}
         aria-label="导出 XState 配置"
         title="导出 XState 配置"
         onClick={onExport}
@@ -262,7 +274,7 @@ export function EditorToolbar({
       <button
         type="button"
         className={iconButtonClass}
-        disabled={runOpen}
+        disabled={locked}
         aria-label="自动布局"
         title="使用 d3.hierarchy 自动布局"
         onClick={() => actorRef.send({ type: 'FLOW_LAYOUT' })}
@@ -273,7 +285,7 @@ export function EditorToolbar({
       <button
         type="button"
         className={iconButtonClass}
-        disabled={runOpen || selectedCount === 0}
+        disabled={locked || selectedCount === 0}
         aria-label="删除选中"
         title="删除选中"
         onClick={() => actorRef.send({ type: 'REMOVE_SELECTED' })}
@@ -284,6 +296,7 @@ export function EditorToolbar({
       <button
         type="button"
         className={iconButtonClass}
+        disabled={locked}
         aria-label="立即保存"
         title="立即保存 (Ctrl/Cmd+S)"
         onClick={() => actorRef.send({ type: 'FLUSH_SAVE', urgent: true })}
@@ -291,14 +304,32 @@ export function EditorToolbar({
         <Save className="size-3.5" />
       </button>
 
-      {mode === 'cloud' && <RunHistoryButton onOpenRun={onOpenRun} />}
+      {mode === 'cloud' && !versionMode && (
+        <RunHistoryButton onOpenRun={onOpenRun} />
+      )}
+
+      {mode === 'cloud' && (
+        <button
+          type="button"
+          className={cn(
+            iconButtonClass,
+            versionMode && 'bg-muted text-foreground',
+          )}
+          disabled={runOpen || versionMode}
+          aria-label="查看历史版本"
+          title="查看历史版本"
+          onClick={onOpenVersions}
+        >
+          <GitBranch className="size-3.5" />
+        </button>
+      )}
 
       {mode === 'demo' && (
         <>
           <button
             type="button"
             className={iconButtonClass}
-            disabled={runOpen}
+            disabled={locked}
             aria-label="新建空白流程"
             title="新建空白流程（只有 start）"
             onClick={() => {
@@ -313,7 +344,7 @@ export function EditorToolbar({
           <button
             type="button"
             className={iconButtonClass}
-            disabled={runOpen}
+            disabled={locked}
             aria-label="加载演示流程"
             title="加载演示流程"
             onClick={() => {

@@ -1,6 +1,7 @@
 import type {
   FlowDocument,
   FlowSummary,
+  FlowVersionSummary,
   ListQuery,
   Page,
 } from '@/common/model';
@@ -143,6 +144,30 @@ export class RemoteFlowRepository implements FlowRepository {
   async duplicate(id: string): Promise<FlowDocument> {
     const response = await this.call(
       `/${encodeURIComponent(id)}/duplicate`,
+      { method: 'POST' },
+    );
+    return (await response.json()) as FlowDocument;
+  }
+
+  async listVersions(id: string): Promise<FlowVersionSummary[]> {
+    const response = await this.call(`/${encodeURIComponent(id)}/versions`);
+    const body = (await response.json()) as { items?: FlowVersionSummary[] };
+    return body.items ?? [];
+  }
+
+  async getVersion(id: string, version: number): Promise<FlowDocument | null> {
+    const response = await this.call(
+      `/${encodeURIComponent(id)}/versions/${version}`,
+      undefined,
+      true,
+    );
+    if (response.status === 404) return null;
+    return (await response.json()) as FlowDocument;
+  }
+
+  async restoreVersion(id: string, version: number): Promise<FlowDocument> {
+    const response = await this.call(
+      `/${encodeURIComponent(id)}/versions/${version}/restore`,
       { method: 'POST' },
     );
     return (await response.json()) as FlowDocument;

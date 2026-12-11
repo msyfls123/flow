@@ -15,7 +15,8 @@ import {
 
 export type PersistenceEvent =
   | { type: 'persist.schedule'; doc: FlowDocument }
-  | { type: 'persist.flush'; urgent?: boolean };
+  | { type: 'persist.flush'; urgent?: boolean }
+  | { type: 'persist.cancel' };
 
 export type PersistenceResultEvent =
   | { type: 'SAVE_START' }
@@ -108,7 +109,10 @@ export function createPersistenceActor({
     };
 
     receive((event) => {
-      if (event.type === 'persist.flush') {
+      if (event.type === 'persist.cancel') {
+        scheduler?.stop();
+        scheduler = undefined;
+      } else if (event.type === 'persist.flush') {
         resolveScheduler().flush(event.urgent);
       } else {
         resolveScheduler().schedule(event.doc);

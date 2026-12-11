@@ -12,6 +12,7 @@ import {
 import { Inspector, InspectorContent } from '@/client/components/canvas/Inspector';
 import { EditorToolbar } from '@/client/components/canvas/EditorToolbar';
 import { RunPanel } from '@/client/components/canvas/RunPanel';
+import { VersionBar } from '@/client/components/canvas/VersionBar';
 import {
   Drawer,
   DrawerClose,
@@ -46,6 +47,7 @@ import {
   validateConnectionSource,
 } from '@/common/validation';
 import {
+  applyNodesChange,
   loadInitialDocument,
   useEditorActorRef,
   useEditorSelector,
@@ -154,23 +156,30 @@ export function Flow({
   const [runOpen, setRunOpen] = useState(false);
   const [runRequest, setRunRequest] = useState(0);
   const [attachRunId, setAttachRunId] = useState<string | null>(null);
+  const [versionMode, setVersionMode] = useState(false);
+  const [previewDoc, setPreviewDoc] = useState<FlowDocument | null>(null);
 
   const startRun = useCallback(() => {
+    if (versionMode) return;
     setPendingConnection(null);
     setAttachRunId(null);
     setRunOpen(true);
     setMobileTab('run');
     setMobileOpen(true);
     setRunRequest((value) => value + 1);
-  }, []);
+  }, [versionMode]);
 
-  const openRun = useCallback((runId: string) => {
-    setPendingConnection(null);
-    setAttachRunId(runId);
-    setRunOpen(true);
-    setMobileTab('run');
-    setMobileOpen(true);
-  }, []);
+  const openRun = useCallback(
+    (runId: string) => {
+      if (versionMode) return;
+      setPendingConnection(null);
+      setAttachRunId(runId);
+      setRunOpen(true);
+      setMobileTab('run');
+      setMobileOpen(true);
+    },
+    [versionMode],
+  );
 
   const closeRun = useCallback(() => {
     setRunOpen(false);
@@ -179,6 +188,32 @@ export function Flow({
     setPendingConnection(null);
     actorRef.send({ type: 'RUN_CLEAR' });
   }, [actorRef]);
+
+  const openVersions = useCallback(() => {
+    if (runOpen) return;
+    setPendingConnection(null);
+    setPreviewDoc(null);
+    setVersionMode(true);
+    setFeedback(null);
+    actorRef.send({ type: 'RUN_CLEAR' });
+  }, [actorRef, runOpen]);
+
+  const cancelVersions = useCallback(() => {
+    setVersionMode(false);
+    setPreviewDoc(null);
+  }, []);
+
+  const applyVersion = useCallback(
+    (doc: FlowDocument) => {
+      actorRef.send({ type: 'DOC_REPLACE', doc });
+      setVersionMode(false);
+      setPreviewDoc(null);
+      setFeedback(`已应用版本 v${doc.version}`);
+    },
+    [actorRef],
+  );
+
+  const editorLocked = runOpen || versionMode;
 
   const exportDefinition = useCallback(() => {
     const result = compileFlow(doc, { mode });
@@ -250,15 +285,24 @@ export function Flow({
     return () => window.cancelAnimationFrame(frame);
   }, [fitView, layoutRev]);
 
+  const displayDoc = previewDoc ?? doc;
   const visible = useMemo(() => {
-    const hidden = collapsedNodeIds(doc);
+    const hidden = collapsedNodeIds(displayDoc);
     return {
-      nodes: doc.nodes.filter((node) => !hidden.has(node.id)),
-      edges: doc.edges.filter(
+      nodes: displayDoc.nodes.filter((node) => !hidden.has(node.id)),
+      edges: displayDoc.edges.filter(
         (edge) => !hidden.has(edge.source) && !hidden.has(edge.target),
       ),
     };
-  }, [doc]);
+  }, [displayDoc]);
+
+  useEffect(() => {
+    if (!previewDoc) return;
+    const frame = window.requestAnimationFrame(() => {
+      fitView({ padding: 0.2, duration: 250 });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [fitView, previewDoc]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -272,12 +316,18 @@ export function Flow({
       }
 
       if (event.key === 'Escape') {
+        if (versionMode) {
+          cancelVersions();
+          return;
+        }
         setPendingConnection(null);
         return;
       }
 
       const modifier = event.metaKey || event.ctrlKey;
       if (!modifier) return;
+      // Version preview is read-only; no run/save/undo shortcuts.
+      if (versionMode) return;
 
       if (event.key === 'Enter') {
         event.preventDefault();
@@ -304,7 +354,7 @@ export function Flow({
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [actorRef, runOpen, startRun]);
+  }, [actorRef, cancelVersions, runOpen, startRun, versionMode]);
 
   if (!hydrated) {
     return (
@@ -353,34 +403,44 @@ export function Flow({
           activeIds={activeNodeIds}
           visitedIds={visitedNodeIds}
           errorNodeId={lastRun?.errorNodeId}
-          locked={runOpen}
+          locked={editorLocked}
         >
         <ReactFlow
           nodes={visible.nodes}
           edges={visible.edges}
           nodeTypes={nodeTypes}
           edgeTypes={edgeTypes}
-          nodesDraggable={!runOpen}
-          nodesConnectable={!runOpen}
-          edgesReconnectable={!runOpen}
+          nodesDraggable={!editorLocked}
+          nodesConnectable={!editorLocked}
+          edgesReconnectable={!editorLocked}
+          elementsSelectable={!versionMode}
           isValidConnection={(connection) =>
-            validateConnection(doc, connection).ok
+            validateConnection(displayDoc, connection).ok
           }
-          onNodesChange={(changes) =>
+          onNodesChange={(changes) => {
+            if (versionMode) {
+              const list = changes.toArray();
+              setPreviewDoc((current) =>
+                current ? applyNodesChange(current, list) : current,
+              );
+              return;
+            }
             actorRef.send({
               type: 'NODES_CHANGE',
               changes: changes.toArray(),
-            })
-          }
-          onEdgesChange={(changes) =>
+            });
+          }}
+          onEdgesChange={(changes) => {
+            if (versionMode) return;
             actorRef.send({
               type: 'EDGES_CHANGE',
               changes: changes.toArray(),
-            })
-          }
-          onConnect={(connection) =>
-            actorRef.send({ type: 'CONNECT', connection })
-          }
+            });
+          }}
+          onConnect={(connection) => {
+            if (versionMode) return;
+            actorRef.send({ type: 'CONNECT', connection });
+          }}
           onNodeDragStop={(_, node) => {
             const candidates = getIntersectingNodes(node, true)
               .filter(
@@ -450,20 +510,31 @@ export function Flow({
           snapGrid={[16, 16]}
           minZoom={0.2}
           maxZoom={2}
-          deleteKeyCode={runOpen ? null : ['Backspace', 'Delete']}
+          deleteKeyCode={editorLocked ? null : ['Backspace', 'Delete']}
           className="bg-muted/20"
         >
           <Background gap={16} />
           <Controls position="bottom-right" />
           <MiniMap position="bottom-left" pannable zoomable />
-          <Panel position="top-left">
+          <Panel position="top-left" className="flex flex-col gap-2">
             <EditorToolbar
               mode={mode}
               runOpen={runOpen}
+              versionMode={versionMode}
               onRun={startRun}
               onOpenRun={openRun}
+              onOpenVersions={openVersions}
               onExport={exportDefinition}
             />
+            {versionMode && (
+              <VersionBar
+                flowId={doc.id}
+                currentVersion={doc.version}
+                onPreview={setPreviewDoc}
+                onApplied={applyVersion}
+                onCancel={cancelVersions}
+              />
+            )}
           </Panel>
         </ReactFlow>
         </RunHighlightProvider>
@@ -524,7 +595,7 @@ export function Flow({
         )}
       </div>
 
-      {!isMobile && <Inspector locked={runOpen} />}
+      {!isMobile && <Inspector locked={editorLocked} />}
 
       {isMobile && (
         <>
@@ -582,7 +653,7 @@ export function Flow({
                   keepMounted
                   className="mt-0 min-h-0 flex-1 overflow-y-auto"
                 >
-                  <InspectorContent locked={runOpen} />
+                  <InspectorContent locked={editorLocked} />
                 </TabsContent>
 
                 <TabsContent
@@ -603,10 +674,11 @@ export function Flow({
                       <p className="text-xs text-muted-foreground">尚未运行</p>
                       <button
                         type="button"
-                        className="rounded bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:bg-primary/90"
+                        className="rounded bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
+                        disabled={versionMode}
                         onClick={startRun}
                       >
-                        运行流程
+                        {versionMode ? '版本预览中不可运行' : '运行流程'}
                       </button>
                     </div>
                   )}

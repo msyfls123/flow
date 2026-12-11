@@ -2,6 +2,7 @@ import { DurableObject } from 'cloudflare:workers';
 import {
   sanitizeDocumentForStorage,
   type FlowDocument,
+  type FlowVersionSummary,
 } from '@/common/model';
 import type {
   RunIndexDetail,
@@ -27,14 +28,6 @@ export interface SaveResult {
   doc: FlowDocument;
   version: number;
   syncedToD1: boolean;
-}
-
-export interface FlowVersionSummary {
-  version: number;
-  createdAt: number;
-  createdBy?: string;
-  nodeCount: number;
-  edgeCount: number;
 }
 
 export type SaveOutcome =
@@ -430,6 +423,23 @@ export class FlowDO extends DurableObject<Env> {
 
     const restored = JSON.parse(row.doc) as FlowDocument;
     return this.saveDoc(restored, existing.version, user);
+  }
+
+  async getVersion(
+    userId: string,
+    version: number,
+  ): Promise<FlowDocument | null> {
+    const existing = this.readFlow();
+    if (!existing || existing.owner_id !== userId) return null;
+
+    const row = this.ctx.storage.sql
+      .exec<VersionRow>(
+        'SELECT version, doc, created_at, created_by FROM flow_version WHERE flow_id = ? AND version = ?',
+        existing.id,
+        version,
+      )
+      .toArray()[0];
+    return row ? (JSON.parse(row.doc) as FlowDocument) : null;
   }
 
   async delete(userId: string): Promise<DeleteOutcome> {

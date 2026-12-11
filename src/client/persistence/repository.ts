@@ -1,4 +1,10 @@
-import type { FlowDocument, FlowSummary, ListQuery, Page } from '@/common/model';
+import type {
+  FlowDocument,
+  FlowSummary,
+  FlowVersionSummary,
+  ListQuery,
+  Page,
+} from '@/common/model';
 
 export class FlowVersionConflictError extends Error {
   constructor(public readonly currentVersion: number) {
@@ -15,4 +21,8 @@ export interface FlowRepository {
   save(doc: FlowDocument, expectedVersion: number): Promise<FlowDocument>;
   delete(id: string): Promise<void>;
   duplicate(id: string): Promise<FlowDocument>;
+  listVersions(id: string): Promise<FlowVersionSummary[]>;
+  getVersion(id: string, version: number): Promise<FlowDocument | null>;
+  /** Restores a version as a new snapshot and returns the new document. */
+  restoreVersion(id: string, version: number): Promise<FlowDocument>;
 }

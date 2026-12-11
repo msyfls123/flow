@@ -5,3 +5,4 @@ export * from './flow';
 export * from './ids';
 export * from './node';
 export * from './port';
+export * from './version';

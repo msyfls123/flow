@@ -134,7 +134,7 @@ function withCurrentVersion(
   };
 }
 
-function applyNodesChange(
+export function applyNodesChange(
   doc: FlowDocument,
   changes: NodeChange<FlowNode>[],
 ): FlowDocument {
@@ -687,6 +687,7 @@ export const editorMachine = setup({
       UNDO: types<{}>(),
       REDO: types<{}>(),
       FLUSH_SAVE: types<{ urgent?: boolean }>(),
+      DOC_REPLACE: types<{ doc: FlowDocument }>(),
       RUN_SNAPSHOT: types<{
         status: string;
         value: unknown;
@@ -1111,6 +1112,25 @@ export const editorMachine = setup({
             type: 'persist.flush',
             urgent: event.urgent,
           });
+        },
+
+        DOC_REPLACE: ({ context, event }, enq) => {
+          enq.sendTo('persistence', { type: 'persist.cancel' });
+          return {
+            context: {
+              doc: event.doc,
+              dirty: false,
+              saveStatus: 'saved',
+              lastSavedAt: event.doc.meta.updatedAt,
+              past: [],
+              future: [],
+              historyKey: undefined,
+              historyAt: 0,
+              layoutRev: context.layoutRev + 1,
+              lastRun: undefined,
+              error: undefined,
+            },
+          };
         },
 
         RUN_SNAPSHOT: ({ event }) => ({

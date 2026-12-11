@@ -1,4 +1,4 @@
-import type { FlowDocument } from '@/common/model';
+import type { FlowDocument, FlowVersionSummary } from '@/common/model';
 import type {
   RunIndexDetail,
   RunIndexListInput,
@@ -7,7 +7,6 @@ import type {
 } from '@/common/run/history';
 import type {
   DeleteOutcome,
-  FlowVersionSummary,
   SaveOutcome,
 } from './FlowDO';
 import type { FlowOwner } from './d1';
@@ -26,6 +25,7 @@ export interface FlowDoStub {
     user: FlowOwner,
   ): Promise<SaveOutcome>;
   listVersions(userId: string): Promise<FlowVersionSummary[] | null>;
+  getVersion(userId: string, version: number): Promise<FlowDocument | null>;
   restoreVersion(version: number, user: FlowOwner): Promise<SaveOutcome>;
   delete(userId: string): Promise<DeleteOutcome>;
   upsertRun(summary: RunIndexSummary): Promise<void>;
