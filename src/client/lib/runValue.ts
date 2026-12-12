@@ -2,6 +2,25 @@ import { isFileRef } from '@/common/model';
 
 const MAX_TREE_DEPTH = 8;
 
+/** Compact one-line rendering used by value rows and log entries. */
+export function formatValue(value: unknown): string {
+  if (typeof value === 'string') return value;
+  if (value === undefined) return '—';
+  try {
+    return JSON.stringify(value);
+  } catch {
+    return String(value);
+  }
+}
+
+/** Short label for the kind of runtime value. */
+export function valueType(value: unknown): string {
+  if (isFileRef(value)) return 'file';
+  if (value === null) return 'null';
+  if (Array.isArray(value)) return 'array';
+  return typeof value;
+}
+
 /** Objects and arrays can be rendered as an expandable JSON tree. */
 export function isExpandableValue(value: unknown): boolean {
   if (value === null || typeof value !== 'object' || isFileRef(value)) {

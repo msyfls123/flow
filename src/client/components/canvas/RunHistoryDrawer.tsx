@@ -9,6 +9,8 @@ import type { RunStateView, ServerRunStatus } from '@/common/run/types';
 import { getFlowRepository } from '@/client/persistence';
 import { useEditorSelector } from '@/client/stores';
 import { cn } from '@/client/lib/utils';
+import { valueType } from '@/client/lib/runValue';
+import { RuntimeValue } from './RuntimeValue';
 import { RunStatusIcon } from './RunStatusIcon';
 import {
   Drawer,
@@ -77,22 +79,6 @@ function formatDuration(start?: number, end?: number): string {
   if (ms < 1000) return `${ms} ms`;
   if (ms < 60_000) return `${(ms / 1000).toFixed(1)} s`;
   return `${Math.floor(ms / 60_000)}m ${Math.round((ms % 60_000) / 1000)}s`;
-}
-
-function formatValue(value: unknown): string {
-  if (value === undefined) return '—';
-  if (typeof value === 'string') return value;
-  try {
-    return JSON.stringify(value);
-  } catch {
-    return String(value);
-  }
-}
-
-function valueType(value: unknown): string {
-  if (value === null) return 'null';
-  if (Array.isArray(value)) return 'array';
-  return typeof value;
 }
 
 async function fetchJson<T>(url: string): Promise<T> {
@@ -415,11 +401,8 @@ export function RunHistoryButton({
                             <TableCell className="text-muted-foreground">
                               {valueType(value)}
                             </TableCell>
-                            <TableCell
-                              className="max-w-[200px] truncate font-mono text-[10px]"
-                              title={formatValue(value)}
-                            >
-                              {formatValue(value)}
+                            <TableCell className="min-w-[160px] font-mono text-[10px]">
+                              <RuntimeValue value={value} label={key} />
                             </TableCell>
                           </TableRow>
                         ))}

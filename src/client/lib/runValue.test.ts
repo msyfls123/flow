@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { createFileRef } from '@/common/model';
 import {
+  formatValue,
   isExpandableValue,
   stringifyForCopy,
   toTreeValue,
+  valueType,
 } from './runValue';
 
 describe('isExpandableValue', () => {
@@ -91,5 +93,38 @@ describe('stringifyForCopy', () => {
 
   it('handles undefined', () => {
     expect(stringifyForCopy(undefined)).toBe('undefined');
+  });
+});
+
+describe('formatValue', () => {
+  it('renders strings and compact JSON', () => {
+    expect(formatValue('text')).toBe('text');
+    expect(formatValue({ a: 1, b: [true] })).toBe('{"a":1,"b":[true]}');
+  });
+
+  it('renders undefined as a dash', () => {
+    expect(formatValue(undefined)).toBe('—');
+  });
+});
+
+describe('valueType', () => {
+  it('labels common runtime values', () => {
+    expect(valueType(null)).toBe('null');
+    expect(valueType([1])).toBe('array');
+    expect(valueType({ a: 1 })).toBe('object');
+    expect(valueType(3)).toBe('number');
+    expect(valueType('x')).toBe('string');
+  });
+
+  it('labels file refs', () => {
+    expect(
+      valueType(
+        createFileRef({
+          filename: 'a.png',
+          mime: 'image/png',
+          url: 'https://example.com/a.png',
+        }),
+      ),
+    ).toBe('file');
   });
 });
