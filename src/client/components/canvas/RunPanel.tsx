@@ -1,6 +1,17 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react';
 import { createActor } from 'xstate';
-import { CircleStop, ExternalLink, Play, Send, X } from 'lucide-react';
+import {
+  Check,
+  ChevronDown,
+  ChevronRight,
+  CircleStop,
+  Copy,
+  ExternalLink,
+  Play,
+  Send,
+  X,
+} from 'lucide-react';
+import { JSONTree } from 'react-json-tree';
 import type { FlowDocument } from '@/common/model';
 import {
   createFileRef,
@@ -22,6 +33,11 @@ import {
   AccordionTrigger,
 } from '@/client/components/ui/accordion';
 import { cn } from '@/client/lib/utils';
+import {
+  isExpandableValue,
+  stringifyForCopy,
+  toTreeValue,
+} from '@/client/lib/runValue';
 import { RunStatusIcon } from './RunStatusIcon';
 
 interface RunLog {
@@ -54,6 +70,9 @@ interface RunActor {
 const buttonClass =
   'flex items-center gap-1 rounded border border-border bg-background px-2 py-1 text-[11px] font-medium hover:bg-muted disabled:cursor-not-allowed disabled:opacity-40';
 
+const valueActionClass =
+  'flex size-7 shrink-0 items-center justify-center rounded-md border border-border bg-background text-muted-foreground shadow-sm transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30';
+
 function formatValue(value: unknown): string {
   if (typeof value === 'string') return value;
   if (value === undefined) return '—';
@@ -69,6 +88,97 @@ function valueType(value: unknown): string {
   if (value === null) return 'null';
   if (Array.isArray(value)) return 'array';
   return typeof value;
+}
+
+/** JSON tree theme tuned for the light editor surface. */
+const jsonTreeTheme = {
+  scheme: 'flow',
+  author: 'flow',
+  base00: 'transparent',
+  base01: '#f4f4f5',
+  base02: '#d4d4d8',
+  base03: '#a1a1aa',
+  base04: '#71717a',
+  base05: '#52525b',
+  base06: '#3f3f46',
+  base07: '#18181b',
+  base08: '#dc2626',
+  base09: '#b45309',
+  base0A: '#b45309',
+  base0B: '#047857',
+  base0C: '#0891b2',
+  base0D: '#2563eb',
+  base0E: '#7c3aed',
+  base0F: '#be185d',
+};
+
+async function copyText(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // Fall through to the legacy path (e.g. insecure LAN origins).
+  }
+  try {
+    const area = document.createElement('textarea');
+    area.value = text;
+    area.setAttribute('readonly', '');
+    area.style.position = 'fixed';
+    area.style.opacity = '0';
+    document.body.appendChild(area);
+    area.focus();
+    area.select();
+    area.setSelectionRange(0, area.value.length);
+    const copied = document.execCommand('copy');
+    document.body.removeChild(area);
+    return copied;
+  } catch {
+    return false;
+  }
+}
+
+function CopyValueButton({ value, label }: { value: unknown; label: string }) {
+  const [result, setResult] = useState<'idle' | 'copied' | 'failed'>('idle');
+  const timerRef = useRef<number | undefined>(undefined);
+
+  useEffect(() => () => window.clearTimeout(timerRef.current), []);
+
+  const copy = async () => {
+    const ok = await copyText(stringifyForCopy(value));
+    setResult(ok ? 'copied' : 'failed');
+    window.clearTimeout(timerRef.current);
+    timerRef.current = window.setTimeout(() => setResult('idle'), 1500);
+  };
+
+  return (
+    <button
+      type="button"
+      aria-label={`复制 ${label} 的值`}
+      title={
+        result === 'copied'
+          ? '已复制'
+          : result === 'failed'
+            ? '复制失败'
+            : '复制值'
+      }
+      className={cn(
+        valueActionClass,
+        result === 'copied' &&
+          'border-emerald-500/60 bg-emerald-500/10 text-emerald-600 hover:bg-emerald-500/15 hover:text-emerald-600',
+        result === 'failed' &&
+          'border-destructive/60 bg-destructive/10 text-destructive hover:bg-destructive/15 hover:text-destructive',
+      )}
+      onClick={copy}
+    >
+      {result === 'copied' ? (
+        <Check className="size-4" />
+      ) : (
+        <Copy className="size-4" />
+      )}
+    </button>
+  );
 }
 
 /** Finds `FileRef`s nested inside runtime values (e.g. `http.request.file`). */
@@ -179,16 +289,60 @@ function RuntimeFile({ file }: { file: FileRef }) {
   );
 }
 
-function RuntimeValue({ value }: { value: unknown }) {
+function RuntimeValue({
+  value,
+  label = '变量',
+}: {
+  value: unknown;
+  label?: string;
+}) {
   const files = collectFileRefs(value);
+  const [expanded, setExpanded] = useState(false);
+  const expandable = isExpandableValue(value);
   return (
     <div>
       {!isFileRef(value) && (
-        <div
-          className="truncate font-mono text-foreground/80"
-          title={formatValue(value)}
-        >
-          {formatValue(value)}
+        <div className="flex items-start gap-1">
+          <div
+            className="min-w-0 flex-1 truncate font-mono text-foreground/80"
+            title={formatValue(value)}
+          >
+            {formatValue(value)}
+          </div>
+          <div className="flex shrink-0 items-center gap-1">
+            <CopyValueButton value={value} label={label} />
+            {expandable && (
+              <button
+                type="button"
+                aria-label={
+                  expanded ? `收起 ${label} 的 JSON` : `展开 ${label} 的 JSON`
+                }
+                aria-expanded={expanded}
+                title={expanded ? '收起 JSON' : '展开 JSON'}
+                className={cn(
+                  valueActionClass,
+                  expanded && 'bg-muted text-foreground',
+                )}
+                onClick={() => setExpanded((current) => !current)}
+              >
+                {expanded ? (
+                  <ChevronDown className="size-4" />
+                ) : (
+                  <ChevronRight className="size-4" />
+                )}
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+      {expanded && expandable && (
+        <div className="mt-1 max-h-72 overflow-auto rounded border border-border bg-background p-2 font-mono text-[11px] leading-relaxed">
+          <JSONTree
+            data={toTreeValue(value)}
+            theme={jsonTreeTheme}
+            invertTheme={false}
+            hideRoot
+          />
         </div>
       )}
       {files.map((file, index) => (
@@ -998,7 +1152,7 @@ export function RunPanel({
           'min-h-0 flex-1',
           variant === 'embedded'
             ? 'flex flex-col divide-y'
-            : 'grid grid-cols-[1fr_260px] divide-x',
+            : 'grid grid-cols-[1fr_320px] divide-x',
         )}
       >
         <div className="flex min-h-0 flex-col">
@@ -1062,11 +1216,11 @@ export function RunPanel({
                 运行后这里显示实际写入的 vars。
               </p>
             ) : (
-              <div className="lg:max-h-40 space-y-0.5 overflow-y-auto rounded border border-border bg-background/60 p-1">
+              <div className="lg:max-h-64 space-y-1 overflow-y-auto rounded border border-border bg-background/60 p-1.5">
                 {runtimeEntries.map(([key, value]) => (
                   <div
                     key={key}
-                    className="min-w-0 rounded px-1 py-0.5 text-[10px] hover:bg-muted/60"
+                    className="min-w-0 rounded px-1.5 py-1 text-[11px] hover:bg-muted/60"
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span
@@ -1075,11 +1229,11 @@ export function RunPanel({
                       >
                         {key}
                       </span>
-                      <span className="shrink-0 text-[9px] text-muted-foreground">
+                      <span className="shrink-0 text-[10px] text-muted-foreground">
                         {valueType(value)}
                       </span>
                     </div>
-                    <RuntimeValue value={value} />
+                    <RuntimeValue value={value} label={key} />
                   </div>
                 ))}
               </div>
