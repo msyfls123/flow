@@ -5,7 +5,7 @@ import { useEffect } from 'react';
  * grow the layout or push the toolbar off-screen. Exposes:
  * - `--app-height`: visible viewport height
  * - `--app-top`: visual viewport offset from the layout viewport
- * - `--app-quarter`: a quarter of the visible height (mobile drawer cap)
+ * - `--app-third`: a third of the visible height (mobile drawer cap)
  */
 export function useEditorViewport(): void {
   useEffect(() => {
@@ -21,7 +21,7 @@ export function useEditorViewport(): void {
       const top = viewport?.offsetTop ?? 0;
       root.style.setProperty('--app-height', `${height}px`);
       root.style.setProperty('--app-top', `${top}px`);
-      root.style.setProperty('--app-quarter', `${height / 4}px`);
+      root.style.setProperty('--app-third', `${height / 3}px`);
       root.style.setProperty(
         '--app-bottom',
         `${Math.max(0, window.innerHeight - height - top)}px`,
@@ -48,7 +48,7 @@ export function useEditorViewport(): void {
       root.classList.remove('flow-editor');
       root.style.removeProperty('--app-height');
       root.style.removeProperty('--app-top');
-      root.style.removeProperty('--app-quarter');
+      root.style.removeProperty('--app-third');
       root.style.removeProperty('--app-bottom');
     };
   }, []);

@@ -812,13 +812,13 @@ const points = tree<LayoutNode>()
 - 以屏幕宽度判断：`max-width: 1023px`（与桌面 Inspector 的 `lg` 断点一致）视为移动端。
 - 移动端隐藏桌面 Inspector，改为底部 **shadcn Drawer**（`side="bottom"`，非模态）：
   - 使用 shadcn Tabs 将「属性」与「运行」合并到同一个抽屉；
-  - 抽屉最大高度为 `25vh`，内容区域不超出，超出部分内部滚动；
+  - 抽屉最大高度为可视高度的 `1/3`（`--app-third`，回退 `33vh`），内容区域不超出，超出部分内部滚动；
   - 顶部保留关闭按钮；底部固定一个「属性 / 运行」圆形入口，运行中显示绿点状态。
 - 「属性」页复用 `InspectorContent`；「运行」页复用 `RunPanel variant="embedded"`，未运行时显示启动按钮。
 - 从工具栏启动运行、或从运行历史打开某个 run 时，自动打开抽屉并切到「运行」页。
 - 非模态抽屉不阻止画布交互：抽屉打开时仍可选择节点/边，属性面板会实时更新。
 - 抽屉关闭后运行面板保持挂载（`keepMounted`），云端轮询与运行状态不会因切换 Tab 或关闭抽屉而丢失。
-- 移动端视口由 `visualViewport` 驱动（`--app-height` / `--app-top` / `--app-quarter`）：键盘弹出时编辑器、抽屉与浮层同步收缩，页面本身固定在可视视口内，不能因焦点或手势被滚动出屏幕。
+- 移动端视口由 `visualViewport` 驱动（`--app-height` / `--app-top` / `--app-third`）：键盘弹出时编辑器、抽屉与浮层同步收缩，页面本身固定在可视视口内，不能因焦点或手势被滚动出屏幕。
 - `viewport` meta 开启 `interactive-widget=resizes-content`；移动端输入框强制 16px，避免 iOS 聚焦时自动缩放撑开布局。
 
 ## 7. 连接与文档校验
