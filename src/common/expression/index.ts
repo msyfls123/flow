@@ -12,7 +12,7 @@
  *   groups       ( ... )
  *   arrays       [1, 2, 3]
  *   functions    $exists $length $count $uppercase $lowercase $trim
- *                $contains $number $string $boolean $not $sum $max $min
+ *                $contains $lookup $number $string $boolean $not $sum $max $min
  */
 
 export interface ExpressionScope {
@@ -446,6 +446,19 @@ function callFunction(
       return String(args[0] ?? '').trim();
     case '$contains':
       return String(args[0] ?? '').includes(String(args[1] ?? ''));
+    case '$lookup': {
+      const target = args[0];
+      const key = args[1];
+      if (
+        target === null ||
+        typeof target !== 'object' ||
+        key === null ||
+        key === undefined
+      ) {
+        return undefined;
+      }
+      return (target as Record<string, unknown>)[String(key)];
+    }
     case '$number':
       return toNumber(args[0]);
     case '$string':

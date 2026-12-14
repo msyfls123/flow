@@ -13,6 +13,8 @@ const scope = {
     draft: 'hello world',
     flag: true,
     nested: { items: [{ id: 7, name: 'first' }] },
+    codes: { vip: 'A', basic: 'B' },
+    code: 'basic',
     'n_c811d9ea-9599-4277-b016-fc5668493d51': 'node-output',
   },
   meta: { step: 2 },
@@ -50,6 +52,16 @@ describe('expression engine', () => {
     );
     expect(evaluateExpression('$sum([1, 2, 3])', scope)).toBe(6);
     expect(evaluateExpression('$max([4, 9, 2])', scope)).toBe(9);
+    expect(
+      evaluateExpression('$lookup(vars.codes, $string(vars.code))', scope),
+    ).toBe('B');
+    expect(evaluateExpression('$lookup(vars.codes, "missing")', scope)).toBe(
+      undefined,
+    );
+    expect(evaluateExpression('$lookup(null, "x")', scope)).toBe(undefined);
+    expect(evaluateExpression('$lookup(vars.codes, null)', scope)).toBe(
+      undefined,
+    );
   });
 
   it('rejects invalid expressions', () => {
