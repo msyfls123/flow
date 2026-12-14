@@ -693,6 +693,7 @@ export function RunPanel({
   const outcome = snapshot?.context?.meta?.outcome;
   const runId = cloud ? cloudState?.id : undefined;
   const stateCount = logs.filter((item) => item.kind === 'state').length;
+  const compact = variant === 'embedded';
   const hasDetails = Boolean(runId || outcome);
 
   const sendEvent = async () => {
@@ -785,16 +786,20 @@ export function RunPanel({
         className={cn(
           'flex items-center gap-2 border-b px-3 py-2',
           variant === 'embedded' &&
-            'sticky top-0 z-10 flex-wrap bg-card backdrop-blur',
+            'sticky top-0 z-10 bg-card backdrop-blur',
         )}
       >
-        <span className="text-xs font-semibold">运行</span>
-        <span
-          className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground"
-          title="当前编辑器的运行模式"
-        >
-          mode: {cloud ? 'cloud' : 'demo'}
-        </span>
+        {!compact && (
+          <>
+            <span className="text-xs font-semibold">运行</span>
+            <span
+              className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground"
+              title="当前编辑器的运行模式"
+            >
+              mode: {cloud ? 'cloud' : 'demo'}
+            </span>
+          </>
+        )}
         <span
           className={cn(
             'inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium',
@@ -809,9 +814,11 @@ export function RunPanel({
           <RunStatusIcon status={status} />
           {statusLabel(status)}
         </span>
-        <span className="text-[10px] text-muted-foreground">
-          {stateCount} 个状态
-        </span>
+        {!compact && (
+          <span className="text-[10px] text-muted-foreground">
+            {stateCount} 个状态
+          </span>
+        )}
 
         <div className="ml-auto flex items-center gap-1">
           <button type="button" className={buttonClass} onClick={start}>
@@ -839,12 +846,43 @@ export function RunPanel({
         </div>
       </div>
 
-      {hasDetails && (
+      {(hasDetails || compact) && (
         <Accordion className="border-b px-3">
           <AccordionItem value="details">
             <AccordionTrigger className="py-1">运行详情</AccordionTrigger>
             <AccordionContent>
               <dl className="space-y-1">
+                {compact && (
+                  <>
+                    <div className="flex gap-2">
+                      <dt className="w-16 shrink-0 text-muted-foreground">
+                        模式
+                      </dt>
+                      <dd className="font-mono">
+                        mode: {cloud ? 'cloud' : 'demo'}
+                      </dd>
+                    </div>
+                    <div className="flex gap-2">
+                      <dt className="w-16 shrink-0 text-muted-foreground">
+                        状态数
+                      </dt>
+                      <dd className="font-mono">{stateCount}</dd>
+                    </div>
+                    <div className="flex gap-2">
+                      <dt className="w-16 shrink-0 text-muted-foreground">
+                        当前状态
+                      </dt>
+                      <dd className="min-w-0 break-words font-mono">
+                        {formatStateValue(snapshot?.value, doc)}
+                        {snapshot && (
+                          <span className="ml-2 text-muted-foreground">
+                            status: {snapshot.status}
+                          </span>
+                        )}
+                      </dd>
+                    </div>
+                  </>
+                )}
                 {runId && (
                   <div className="flex gap-2">
                     <dt className="w-14 shrink-0 text-muted-foreground">
@@ -881,19 +919,21 @@ export function RunPanel({
         )}
       >
         <div className="flex min-h-0 flex-col">
-          <div className="flex items-center gap-3 border-b px-3 py-1.5 text-[11px] text-muted-foreground">
-            <span>
-              当前状态：
-              <span className="font-mono text-foreground">
-                {formatStateValue(snapshot?.value, doc)}
+          {!compact && (
+            <div className="flex items-center gap-3 border-b px-3 py-1.5 text-[11px] text-muted-foreground">
+              <span>
+                当前状态：
+                <span className="font-mono text-foreground">
+                  {formatStateValue(snapshot?.value, doc)}
+                </span>
               </span>
-            </span>
-            {snapshot && (
-              <span className="font-mono">
-                status: {snapshot.status}
-              </span>
-            )}
-          </div>
+              {snapshot && (
+                <span className="font-mono">
+                  status: {snapshot.status}
+                </span>
+              )}
+            </div>
+          )}
           <div
             ref={logViewportRef}
             className={cn(
@@ -917,6 +957,7 @@ export function RunPanel({
                   </span>
                   <span
                     className={cn(
+                      'min-w-0 break-all',
                       entry.kind === 'event' && 'text-blue-600',
                       entry.kind === 'status' && 'text-amber-600',
                       entry.kind === 'error' && 'text-destructive',
@@ -930,7 +971,7 @@ export function RunPanel({
           </div>
         </div>
 
-        <div className="flex min-h-0 flex-col gap-2 overflow-y-auto p-3">
+        <div className="flex min-h-0 min-w-0 flex-col gap-2 overflow-y-auto p-3">
           <div>
             <div className="mb-1 flex items-center justify-between text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
               <span>运行时变量</span>
@@ -941,7 +982,7 @@ export function RunPanel({
                 运行后这里显示实际写入的 vars。
               </p>
             ) : (
-              <div className="lg:max-h-64 space-y-1 overflow-y-auto rounded border border-border bg-background/60 p-1.5">
+              <div className="lg:max-h-64 min-w-0 space-y-1 overflow-y-auto rounded border border-border bg-background/60 p-1.5">
                 {runtimeEntries.map(([key, value]) => (
                   <div
                     key={key}

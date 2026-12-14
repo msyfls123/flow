@@ -152,7 +152,7 @@ function RuntimeFile({ file }: { file: FileRef }) {
   const lost = !src && Boolean(file.transient);
 
   return (
-    <div className="mt-0.5 space-y-0.5">
+    <div className="mt-0.5 min-w-0 space-y-0.5">
       {isImageRef(file) && src && (
         <a href={src} target="_blank" rel="noreferrer" title={file.filename}>
           <img
@@ -162,7 +162,7 @@ function RuntimeFile({ file }: { file: FileRef }) {
           />
         </a>
       )}
-      <div className="flex items-center gap-1">
+      <div className="flex min-w-0 items-center gap-1">
         <span
           className="min-w-0 truncate font-mono text-foreground/80"
           title={file.key ?? file.filename}
@@ -208,9 +208,9 @@ export function RuntimeValue({
   const [expanded, setExpanded] = useState(false);
   const expandable = isExpandableValue(value);
   return (
-    <div>
+    <div className="min-w-0">
       {!isFileRef(value) && (
-        <div className="flex items-start gap-1">
+        <div className="flex min-w-0 items-start gap-1">
           <div
             className="min-w-0 flex-1 truncate font-mono text-foreground/80"
             title={formatValue(value)}
@@ -244,7 +244,7 @@ export function RuntimeValue({
         </div>
       )}
       {expanded && expandable && (
-        <div className="mt-1 max-h-72 overflow-auto rounded border border-border bg-background p-2 font-mono text-[11px] leading-relaxed">
+        <div className="mt-1 max-h-72 w-full max-w-full overflow-auto rounded border border-border bg-background p-2 font-mono text-[11px] leading-relaxed">
           <JSONTree
             data={toTreeValue(value)}
             theme={jsonTreeTheme}

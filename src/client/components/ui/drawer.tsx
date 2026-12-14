@@ -40,7 +40,7 @@ function DrawerContent({
             "pointer-events-auto flex flex-col overflow-hidden bg-background text-foreground shadow-xl outline-none data-open:animate-in data-closed:animate-out",
             side === "right"
               ? "h-full w-full max-w-md border-l data-open:slide-in-from-right data-closed:slide-out-to-right"
-              : "max-h-[var(--app-third,33vh)] w-full rounded-t-xl border-t pb-[env(safe-area-inset-bottom)] data-open:slide-in-from-bottom data-closed:slide-out-to-bottom",
+              : "max-h-[var(--app-drawer,40vh)] w-full rounded-t-xl border-t pb-[env(safe-area-inset-bottom)] data-open:slide-in-from-bottom data-closed:slide-out-to-bottom",
             className,
           )}
           {...props}

@@ -211,9 +211,12 @@ export function RunHistoryButton({
       <Drawer open={open} onOpenChange={changeOpen}>
         <DrawerContent>
           <DrawerHeader>
-            <div>
+            <div className="min-w-0">
               <DrawerTitle>{selected ? '运行详情' : '运行历史'}</DrawerTitle>
-              <p className="mt-0.5 text-[11px] text-muted-foreground">
+              <p
+                className="mt-0.5 truncate text-[11px] text-muted-foreground"
+                title={selected?.runId}
+              >
                 {selected ? selected.runId : '按开始时间倒序，每次 20 条'}
               </p>
             </div>
@@ -275,7 +278,7 @@ export function RunHistoryButton({
                       </div>
                       <div className="mt-1 flex items-center justify-between gap-2 text-[10px] text-muted-foreground">
                         <span>{formatDate(item.startedAt)}</span>
-                        <span className="truncate">
+                        <span className="min-w-0 truncate">
                           {item.endNodeLabel ?? item.endNodeId ?? '—'}
                         </span>
                       </div>
@@ -346,7 +349,7 @@ export function RunHistoryButton({
                   </div>
                 )}
 
-                <dl className="grid grid-cols-[96px_1fr] gap-x-2 gap-y-1">
+                <dl className="grid grid-cols-[96px_1fr] gap-x-2 gap-y-1 [&_dd]:min-w-0 [&_dd]:break-words">
                   <dt className="text-muted-foreground">开始时间</dt>
                   <dd>{formatDate(startedAt)}</dd>
                   <dt className="text-muted-foreground">结束时间</dt>
@@ -384,24 +387,27 @@ export function RunHistoryButton({
                         : '没有写入变量。'}
                     </p>
                   ) : (
-                    <Table>
+                    <Table className="table-fixed">
                       <TableHeader>
                         <TableRow>
-                          <TableHead>变量</TableHead>
-                          <TableHead>类型</TableHead>
-                          <TableHead>值</TableHead>
+                          <TableHead className="w-[28%]">变量</TableHead>
+                          <TableHead className="w-[16%]">类型</TableHead>
+                          <TableHead className="w-[56%]">值</TableHead>
                         </TableRow>
                       </TableHeader>
                       <TableBody>
                         {Object.entries(vars).map(([key, value]) => (
                           <TableRow key={key}>
-                            <TableCell className="font-mono text-[10px]">
+                            <TableCell
+                              className="truncate font-mono text-[10px]"
+                              title={key}
+                            >
                               {key}
                             </TableCell>
-                            <TableCell className="text-muted-foreground">
+                            <TableCell className="truncate text-muted-foreground">
                               {valueType(value)}
                             </TableCell>
-                            <TableCell className="min-w-[160px] font-mono text-[10px]">
+                            <TableCell className="font-mono text-[10px]">
                               <RuntimeValue value={value} label={key} />
                             </TableCell>
                           </TableRow>
