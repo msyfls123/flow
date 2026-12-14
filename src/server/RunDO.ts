@@ -346,9 +346,13 @@ export class RunDO extends DurableObject<Env> {
         try {
           const summary = JSON.parse(row.payload) as RunIndexSummary;
           await flowStub(this.env, summary.flowId).upsertRun(summary);
+          // A newer snapshot (e.g. the terminal projection written while this
+          // RPC was in flight) replaces the row in place. Only delete the
+          // payload we actually delivered so the newer one is sent next pass.
           this.ctx.storage.sql.exec(
-            'DELETE FROM run_projection WHERE run_id = ?',
+            'DELETE FROM run_projection WHERE run_id = ? AND payload = ?',
             row.run_id,
+            row.payload,
           );
         } catch (error) {
           const attempts = row.attempts + 1;
@@ -357,10 +361,12 @@ export class RunDO extends DurableObject<Env> {
             3_600_000,
           );
           this.ctx.storage.sql.exec(
-            'UPDATE run_projection SET attempts = ?, next_attempt_at = ? WHERE run_id = ?',
+            `UPDATE run_projection SET attempts = ?, next_attempt_at = ?
+             WHERE run_id = ? AND payload = ?`,
             attempts,
             Date.now() + delay,
             row.run_id,
+            row.payload,
           );
           console.error('run: FlowDO run projection failed', error);
           this.scheduleAlarm();
@@ -835,6 +841,34 @@ export class RunDO extends DurableObject<Env> {
       events,
       approvals: await this.pendingApprovals(),
     };
+  }
+
+  /**
+   * Rebuilds the FlowDO run-index summary from the stored run row. Used to
+   * repair rows whose terminal projection was lost before the delivery race
+   * was fixed.
+   */
+  async resyncIndex(ownerId: string): Promise<RunIndexSummary | null> {
+    const row = this.readRun();
+    if (!row || row.owner_id !== ownerId || !isTerminal(row.status)) {
+      return null;
+    }
+    this.bind(row);
+    const context = JSON.parse(row.context) as {
+      vars?: Record<string, unknown>;
+      meta?: { outcome?: 'success' | 'failure'; errorNodeId?: string };
+    };
+    const snapshot = row.snapshot
+      ? (JSON.parse(row.snapshot) as { value?: unknown })
+      : null;
+    return this.finishProjection(
+      row,
+      row.status,
+      context,
+      snapshot?.value,
+      row.finished_at,
+      row.error,
+    );
   }
 
   async sendEvent(input: RunEventInput): Promise<RunEventResult> {

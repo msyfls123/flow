@@ -3,11 +3,13 @@ import type {
   RunStartInput,
   RunStateView,
 } from '@/common/run/types';
+import type { RunIndexSummary } from '@/common/run/history';
 import type { RunEventResult } from './RunDO';
 
 export interface RunDoStub {
   start(input: RunStartInput): Promise<RunStateView>;
   getState(ownerId?: string): Promise<RunStateView>;
+  resyncIndex(ownerId: string): Promise<RunIndexSummary | null>;
   sendEvent(input: RunEventInput): Promise<RunEventResult>;
   cancel(ownerId: string): Promise<RunStateView>;
   describeApproval(

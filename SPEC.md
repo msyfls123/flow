@@ -1959,8 +1959,13 @@ RunDO 每次运行最多向 FlowDO 投影 2～3 次，**绝不在 `onSnapshot` �
   每次投影先落到自己的 SQLite，再由 `flushProjections()` 推送 FlowDO：
   成功即删除 outbox，失败按指数退避写入 `next_attempt_at` 并由 `alarm()` 重试。
   `scheduleAlarm()` 同时考虑 timer 与 `run_projection` 的最早到期时间。
+- outbox 的删除与失败退避都按 `(run_id, payload)` 匹配：RPC 在途期间如果
+  `project()` 写入了更新的 payload（例如 `running` 尚未送达时运行已进入终态），
+  旧 payload 不会删掉新 payload，下一轮 `drainProjections()` 会继续发送最新摘要。
 - FlowDO 侧 `upsertRun()` 幂等，且**终态不会被非终态覆盖**（防止 `succeeded` 回退成
   `waiting`）。
+- `listRuns()` / `getRun()` 遇到非终态行时会向对应 RunDO 调用 `resyncIndex()`
+  重建终态摘要并回写，可自愈历史遗留的「索引为 running、RunDO 已完成」脏数据。
 - 投影失败不影响运行的正常推进与最终结果。
 
 **保留策略**：按 `started_at DESC` 每个流程保留最近 `RUN_RETENTION = 200` 条，超出部分

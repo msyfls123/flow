@@ -18,6 +18,7 @@ import {
   upsertFlowIndex,
   type FlowOwner,
 } from './d1';
+import { runStub } from './runs';
 
 const VERSION_RETENTION = 20;
 const RUN_RETENTION = 200;
@@ -219,6 +220,37 @@ export class FlowDO extends DurableObject<Env> {
     );
   }
 
+  /**
+   * Repairs a non-terminal run_index row by asking RunDO for its terminal
+   * summary. Before the projection delivery race was fixed, a terminal update
+   * could be dropped while the initial `running` projection was in flight.
+   */
+  private async reconcileRunRow(
+    userId: string,
+    row: RunIndexRow,
+  ): Promise<RunIndexRow> {
+    if (isTerminalStatus(row.status)) return row;
+    try {
+      const summary = await runStub(this.env, row.run_id).resyncIndex(userId);
+      if (!summary || !isTerminalStatus(summary.status)) return row;
+      await this.upsertRun(summary);
+      return {
+        ...row,
+        status: summary.status,
+        outcome: summary.outcome ?? null,
+        finished_at: summary.finishedAt ?? null,
+        end_node_id: summary.endNodeId ?? null,
+        end_node_label: summary.endNodeLabel ?? null,
+        error: summary.error ?? null,
+        vars_json: summary.vars ? JSON.stringify(summary.vars) : null,
+        vars_truncated: summary.varsTruncated ? 1 : 0,
+      };
+    } catch (error) {
+      console.error('flow: run index reconciliation failed', error);
+      return row;
+    }
+  }
+
   async listRuns(
     userId: string,
     input: RunIndexListInput = {},
@@ -263,8 +295,11 @@ export class FlowDO extends DurableObject<Env> {
     const hasMore = rows.length > limit;
     const pageRows = hasMore ? rows.slice(0, limit) : rows;
     const last = pageRows[pageRows.length - 1];
+    const reconciled = await Promise.all(
+      pageRows.map((row) => this.reconcileRunRow(userId, row)),
+    );
     return {
-      items: pageRows.map(toRunIndexItem),
+      items: reconciled.map(toRunIndexItem),
       nextCursor:
         hasMore && last
           ? `${last.started_at}|${last.run_id}`
@@ -289,10 +324,11 @@ export class FlowDO extends DurableObject<Env> {
       )
       .toArray()[0];
     if (!row) return null;
+    const repaired = await this.reconcileRunRow(userId, row);
     return {
-      ...toRunIndexItem(row),
-      vars: row.vars_json
-        ? (JSON.parse(row.vars_json) as Record<string, unknown>)
+      ...toRunIndexItem(repaired),
+      vars: repaired.vars_json
+        ? (JSON.parse(repaired.vars_json) as Record<string, unknown>)
         : undefined,
     };
   }
